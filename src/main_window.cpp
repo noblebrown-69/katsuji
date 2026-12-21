@@ -28,6 +28,7 @@ namespace katsuji {
 MainWindow::MainWindow(const QString& portableDocsDir, QWidget* parent)
     : QMainWindow(parent), portableDocsDir_(portableDocsDir) {
     resize(1240, 860);
+    setWindowIcon(qApp->windowIcon());
     buildUi();
     buildMenus();
     buildToolbars();

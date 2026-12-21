@@ -4,6 +4,7 @@
 #include <QApplication>
 #include <QDir>
 #include <QFileInfo>
+#include <QIcon>
 #include <QStringList>
 
 namespace {
@@ -24,6 +25,19 @@ QString resolvePortableDocsDir() {
     return docsDir.absolutePath();
 }
 
+QIcon buildAppIcon() {
+    QIcon icon;
+    icon.addFile(QStringLiteral(":/icons/katsuji-32.png"), QSize(32, 32));
+    icon.addFile(QStringLiteral(":/icons/katsuji-48.png"), QSize(48, 48));
+    icon.addFile(QStringLiteral(":/icons/katsuji-64.png"), QSize(64, 64));
+    icon.addFile(QStringLiteral(":/icons/katsuji-128.png"), QSize(128, 128));
+    icon.addFile(QStringLiteral(":/icons/katsuji-256.png"), QSize(256, 256));
+    if (icon.isNull()) {
+        icon.addFile(QStringLiteral(":/icons/katsuji.png"));
+    }
+    return icon;
+}
+
 } // namespace
 
 int main(int argc, char* argv[]) {
@@ -31,6 +45,8 @@ int main(int argc, char* argv[]) {
     app.setApplicationName(QStringLiteral("Katsuji"));
     app.setApplicationVersion(QStringLiteral("0.1.0"));
     app.setOrganizationName(QStringLiteral("noblebrown-69"));
+    app.setDesktopFileName(QStringLiteral("katsuji"));
+    app.setWindowIcon(buildAppIcon());
 
     const QStringList args = app.arguments();
     if (args.contains(QStringLiteral("--self-test"))) {

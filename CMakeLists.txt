@@ -36,6 +36,7 @@ add_executable(katsuji
     src/main_window.cpp
     src/self_test.h
     src/self_test.cpp
+    resources.qrc
 )
 
 target_link_libraries(katsuji PRIVATE

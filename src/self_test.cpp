@@ -8,7 +8,10 @@
 #include "table_ops.h"
 #include "zip_min.h"
 
+#include <QApplication>
 #include <QDir>
+#include <QIcon>
+#include <QPixmap>
 #include <QFile>
 #include <QFileInfo>
 #include <QTemporaryDir>
@@ -71,6 +74,8 @@ int runSelfTest() {
     typo.kerning = true;
     typo.ligatures = true;
     check(!typo.family.isEmpty(), "FontPicker resolves installed system font family", passed, failed);
+    check(!qApp->windowIcon().isNull() && !QPixmap(QStringLiteral(":/icons/katsuji.png")).isNull(),
+          "Embedded multi-size QIcon and :/icons/katsuji.png resource are non-null", passed, failed);
 
     // 2. Build multi-page document with styles, headings, custom fonts, footnote, table
     QTextCursor c = editor->textCursor();

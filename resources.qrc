@@ -1,0 +1,10 @@
+<RCC>
+    <qresource prefix="/icons">
+        <file alias="katsuji.png">packaging/katsuji.png</file>
+        <file alias="katsuji-32.png">packaging/icons/katsuji-32.png</file>
+        <file alias="katsuji-48.png">packaging/icons/katsuji-48.png</file>
+        <file alias="katsuji-64.png">packaging/icons/katsuji-64.png</file>
+        <file alias="katsuji-128.png">packaging/icons/katsuji-128.png</file>
+        <file alias="katsuji-256.png">packaging/icons/katsuji-256.png</file>
+    </qresource>
+</RCC>
