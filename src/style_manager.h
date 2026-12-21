@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QColor>
+#include <QFont>
 #include <QString>
 #include <QTextBlockFormat>
 #include <QTextCharFormat>
@@ -53,6 +54,8 @@ public:
     const NamedStyle& style(StyleId id) const;
     StyleId styleFromBlock(const QTextBlock& block) const;
     QString styleName(StyleId id) const;
+    QFont bodyFont() const;
+    QTextCharFormat charFormatForStyle(StyleId id) const;
 
     void applyStyle(QTextCursor& cursor, StyleId id) const;
     QVector<OutlineEntry> extractOutline(const QTextDocument* doc) const;

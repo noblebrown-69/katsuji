@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QColor>
+#include <QIcon>
 #include <QString>
 
 namespace katsuji {
@@ -9,6 +10,16 @@ enum class ThemeId {
     KatsujiDark,
     KatsujiLight,
     MonasteryParchment
+};
+
+enum class ToolbarIconKind {
+    Bold,
+    Italic,
+    Underline,
+    AlignLeft,
+    AlignCenter,
+    AlignRight,
+    AlignJustify
 };
 
 struct ThemePalette {
@@ -25,9 +36,11 @@ struct ThemePalette {
     QColor pageText;
     QColor pageShadow;
     QColor headerFooterText;
+    QColor marginGuide;
 };
 
 ThemePalette themePalette(ThemeId id);
 QString themeStyleSheet(const ThemePalette& p);
+QIcon makeToolbarIcon(ToolbarIconKind kind, const ThemePalette& p);
 
 } // namespace katsuji

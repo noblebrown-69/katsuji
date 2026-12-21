@@ -33,6 +33,7 @@ MainWindow::MainWindow(const QString& portableDocsDir, QWidget* parent)
     buildMenus();
     buildToolbars();
     applyTheme(ThemeId::KatsujiDark);
+    syncFormatControlsFromCursor();
     updateWindowTitle();
     updateStatusBar();
 }
@@ -93,10 +94,7 @@ void MainWindow::buildUi() {
         refreshOutline();
     });
 
-    // Apply default Body style on startup
-    QTextCursor startCursor = docView_->editor()->textCursor();
-    styleManager_.applyStyle(startCursor, StyleId::Body);
-    docView_->editor()->document()->setModified(false);
+    resetEmptyDocumentStyle();
 }
 
 void MainWindow::buildMenus() {
@@ -171,6 +169,12 @@ void MainWindow::buildMenus() {
 
     auto* viewMenu = menuBar()->addMenu(QStringLiteral("&View"));
     viewMenu->addAction(outlineDock_->toggleViewAction());
+    auto* marginGuidesAct = viewMenu->addAction(QStringLiteral("Show &Margin Guides"));
+    marginGuidesAct->setCheckable(true);
+    marginGuidesAct->setChecked(true);
+    connect(marginGuidesAct, &QAction::toggled, this, [this](bool on) {
+        docView_->editor()->setShowMarginGuides(on);
+    });
     viewMenu->addSeparator();
     auto* themeMenu = viewMenu->addMenu(QStringLiteral("&Theme"));
     auto* themeGroup = new QActionGroup(this);
@@ -201,6 +205,8 @@ void MainWindow::buildToolbars() {
         const auto id = static_cast<StyleId>(styleCombo_->itemData(idx).toInt());
         QTextCursor c = docView_->editor()->textCursor();
         styleManager_.applyStyle(c, id);
+        docView_->editor()->setTextCursor(c);
+        docView_->editor()->setCurrentCharFormat(styleManager_.charFormatForStyle(id));
         refreshOutline();
         syncFormatControlsFromCursor();
     });
@@ -216,37 +222,81 @@ void MainWindow::buildToolbars() {
     });
 
     tb->addSeparator();
+    tb->setIconSize(QSize(20, 20));
 
-    auto* boldAct = tb->addAction(QStringLiteral("B"));
-    boldAct->setShortcut(QKeySequence::Bold);
-    connect(boldAct, &QAction::triggered, this, [this]() {
+    boldAct_ = tb->addAction(QStringLiteral("Bold"));
+    boldAct_->setCheckable(true);
+    boldAct_->setShortcut(QKeySequence::Bold);
+    boldAct_->setToolTip(QStringLiteral("Bold (Ctrl+B)"));
+    connect(boldAct_, &QAction::triggered, this, [this](bool checked) {
         QTextCharFormat fmt;
-        const bool isBold = docView_->editor()->fontWeight() >= QFont::Bold;
-        fmt.setFontWeight(isBold ? QFont::Normal : QFont::Bold);
+        fmt.setFontWeight(checked ? QFont::Bold : QFont::Normal);
         docView_->editor()->mergeCurrentCharFormat(fmt);
+        docView_->editor()->setFocus();
     });
 
-    auto* italicAct = tb->addAction(QStringLiteral("I"));
-    italicAct->setShortcut(QKeySequence::Italic);
-    connect(italicAct, &QAction::triggered, this, [this]() {
+    italicAct_ = tb->addAction(QStringLiteral("Italic"));
+    italicAct_->setCheckable(true);
+    italicAct_->setShortcut(QKeySequence::Italic);
+    italicAct_->setToolTip(QStringLiteral("Italic (Ctrl+I)"));
+    connect(italicAct_, &QAction::triggered, this, [this](bool checked) {
         QTextCharFormat fmt;
-        fmt.setFontItalic(!docView_->editor()->fontItalic());
+        fmt.setFontItalic(checked);
         docView_->editor()->mergeCurrentCharFormat(fmt);
+        docView_->editor()->setFocus();
     });
 
-    auto* underlineAct = tb->addAction(QStringLiteral("U"));
-    underlineAct->setShortcut(QKeySequence::Underline);
-    connect(underlineAct, &QAction::triggered, this, [this]() {
+    underlineAct_ = tb->addAction(QStringLiteral("Underline"));
+    underlineAct_->setCheckable(true);
+    underlineAct_->setShortcut(QKeySequence::Underline);
+    underlineAct_->setToolTip(QStringLiteral("Underline (Ctrl+U)"));
+    connect(underlineAct_, &QAction::triggered, this, [this](bool checked) {
         QTextCharFormat fmt;
-        fmt.setFontUnderline(!docView_->editor()->fontUnderline());
+        fmt.setFontUnderline(checked);
         docView_->editor()->mergeCurrentCharFormat(fmt);
+        docView_->editor()->setFocus();
     });
 
     tb->addSeparator();
-    tb->addAction(QStringLiteral("L"), this, [this]() { docView_->editor()->setAlignment(Qt::AlignLeft); });
-    tb->addAction(QStringLiteral("C"), this, [this]() { docView_->editor()->setAlignment(Qt::AlignHCenter); });
-    tb->addAction(QStringLiteral("R"), this, [this]() { docView_->editor()->setAlignment(Qt::AlignRight); });
-    tb->addAction(QStringLiteral("J"), this, [this]() { docView_->editor()->setAlignment(Qt::AlignJustify); });
+    auto* alignGroup = new QActionGroup(this);
+    alignGroup->setExclusive(true);
+
+    alignLeftAct_ = tb->addAction(QStringLiteral("Align Left"));
+    alignLeftAct_->setCheckable(true);
+    alignLeftAct_->setChecked(true);
+    alignLeftAct_->setToolTip(QStringLiteral("Align Left"));
+    alignGroup->addAction(alignLeftAct_);
+    connect(alignLeftAct_, &QAction::triggered, this, [this]() {
+        docView_->editor()->setAlignment(Qt::AlignLeft);
+        docView_->editor()->setFocus();
+    });
+
+    alignCenterAct_ = tb->addAction(QStringLiteral("Align Center"));
+    alignCenterAct_->setCheckable(true);
+    alignCenterAct_->setToolTip(QStringLiteral("Align Center"));
+    alignGroup->addAction(alignCenterAct_);
+    connect(alignCenterAct_, &QAction::triggered, this, [this]() {
+        docView_->editor()->setAlignment(Qt::AlignHCenter);
+        docView_->editor()->setFocus();
+    });
+
+    alignRightAct_ = tb->addAction(QStringLiteral("Align Right"));
+    alignRightAct_->setCheckable(true);
+    alignRightAct_->setToolTip(QStringLiteral("Align Right"));
+    alignGroup->addAction(alignRightAct_);
+    connect(alignRightAct_, &QAction::triggered, this, [this]() {
+        docView_->editor()->setAlignment(Qt::AlignRight);
+        docView_->editor()->setFocus();
+    });
+
+    alignJustifyAct_ = tb->addAction(QStringLiteral("Justify"));
+    alignJustifyAct_->setCheckable(true);
+    alignJustifyAct_->setToolTip(QStringLiteral("Justify"));
+    alignGroup->addAction(alignJustifyAct_);
+    connect(alignJustifyAct_, &QAction::triggered, this, [this]() {
+        docView_->editor()->setAlignment(Qt::AlignJustify);
+        docView_->editor()->setFocus();
+    });
 }
 
 void MainWindow::applyTheme(ThemeId id) {
@@ -254,6 +304,30 @@ void MainWindow::applyTheme(ThemeId id) {
     const ThemePalette p = themePalette(id);
     qApp->setStyleSheet(themeStyleSheet(p));
     docView_->applyTheme(p);
+    updateToolbarIcons(p);
+}
+
+void MainWindow::updateToolbarIcons(const ThemePalette& p) {
+    if (boldAct_) boldAct_->setIcon(makeToolbarIcon(ToolbarIconKind::Bold, p));
+    if (italicAct_) italicAct_->setIcon(makeToolbarIcon(ToolbarIconKind::Italic, p));
+    if (underlineAct_) underlineAct_->setIcon(makeToolbarIcon(ToolbarIconKind::Underline, p));
+    if (alignLeftAct_) alignLeftAct_->setIcon(makeToolbarIcon(ToolbarIconKind::AlignLeft, p));
+    if (alignCenterAct_) alignCenterAct_->setIcon(makeToolbarIcon(ToolbarIconKind::AlignCenter, p));
+    if (alignRightAct_) alignRightAct_->setIcon(makeToolbarIcon(ToolbarIconKind::AlignRight, p));
+    if (alignJustifyAct_) alignJustifyAct_->setIcon(makeToolbarIcon(ToolbarIconKind::AlignJustify, p));
+}
+
+void MainWindow::resetEmptyDocumentStyle() {
+    PageTextEdit* ed = docView_->editor();
+    const QFont bodyFont = styleManager_.bodyFont();
+    ed->document()->setDefaultFont(bodyFont);
+    ed->setFont(bodyFont);
+
+    QTextCursor startCursor = ed->textCursor();
+    styleManager_.applyStyle(startCursor, StyleId::Body);
+    ed->setTextCursor(startCursor);
+    ed->setCurrentCharFormat(styleManager_.charFormatForStyle(StyleId::Body));
+    ed->document()->setModified(false);
 }
 
 void MainWindow::updateWindowTitle() {
@@ -281,15 +355,27 @@ void MainWindow::refreshOutline() {
 }
 
 void MainWindow::syncFormatControlsFromCursor() {
+    if (!styleCombo_ || !fontPicker_) return;
     syncingUi_ = true;
-    const QTextCursor c = docView_->editor()->textCursor();
+    PageTextEdit* ed = docView_->editor();
+    const QTextCursor c = ed->textCursor();
     const StyleId sid = styleManager_.styleFromBlock(c.block());
     const int sIdx = styleCombo_->findData(static_cast<int>(sid));
     if (sIdx >= 0) styleCombo_->setCurrentIndex(sIdx);
 
-    const QTextCharFormat cf = c.charFormat();
+    QTextCharFormat cf = c.charFormat();
+    const QTextCharFormat bcf = c.blockCharFormat();
     const QTextBlockFormat bf = c.blockFormat();
-    const QFont f = cf.font();
+
+    QFont f = cf.font();
+    const QFont fallback = !bcf.fontFamilies().isNull() ? bcf.font() : ed->document()->defaultFont();
+    if (cf.fontFamilies().isNull() || f.family().isEmpty()) {
+        f.setFamily(fallback.family());
+    }
+    if (cf.fontPointSize() <= 0.0) {
+        f.setPointSizeF(fallback.pointSizeF() > 0.0 ? fallback.pointSizeF() : styleManager_.bodyFont().pointSizeF());
+    }
+
     fontPicker_->syncFromFormat(
         f,
         bf.lineHeight() >= 100.0 ? bf.lineHeight() : 125.0,
@@ -298,6 +384,22 @@ void MainWindow::syncFormatControlsFromCursor() {
         f.letterSpacing(),
         f.kerning(),
         (f.styleStrategy() & QFont::NoFontMerging) == 0);
+
+    if (boldAct_) boldAct_->setChecked(f.bold() || cf.fontWeight() >= QFont::Bold);
+    if (italicAct_) italicAct_->setChecked(f.italic() || cf.fontItalic());
+    if (underlineAct_) underlineAct_->setChecked(f.underline() || cf.fontUnderline());
+
+    const Qt::Alignment align = ed->alignment();
+    if (align & Qt::AlignHCenter) {
+        if (alignCenterAct_) alignCenterAct_->setChecked(true);
+    } else if (align & Qt::AlignRight) {
+        if (alignRightAct_) alignRightAct_->setChecked(true);
+    } else if (align & Qt::AlignJustify) {
+        if (alignJustifyAct_) alignJustifyAct_->setChecked(true);
+    } else {
+        if (alignLeftAct_) alignLeftAct_->setChecked(true);
+    }
+
     syncingUi_ = false;
     updateStatusBar();
 }
@@ -320,9 +422,8 @@ void MainWindow::actionNew() {
     if (!maybeSave()) return;
     docView_->editor()->clear();
     currentFilePath_.clear();
-    QTextCursor c = docView_->editor()->textCursor();
-    styleManager_.applyStyle(c, StyleId::Body);
-    docView_->editor()->document()->setModified(false);
+    resetEmptyDocumentStyle();
+    syncFormatControlsFromCursor();
     refreshOutline();
     updateWindowTitle();
     updateStatusBar();

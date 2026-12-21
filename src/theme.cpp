@@ -1,5 +1,10 @@
 #include "theme.h"
 
+#include <QFont>
+#include <QPainter>
+#include <QPen>
+#include <QPixmap>
+
 namespace katsuji {
 
 ThemePalette themePalette(ThemeId id) {
@@ -18,7 +23,8 @@ ThemePalette themePalette(ThemeId id) {
             QColor(QStringLiteral("#ffffff")),  // crisp ink-on-paper sheet
             QColor(QStringLiteral("#1a1a1a")),  // ink
             QColor(QStringLiteral("#0d0e11")),  // page shadow
-            QColor(QStringLiteral("#6d6962"))   // running header/footer
+            QColor(QStringLiteral("#6d6962")),  // running header/footer
+            QColor(QStringLiteral("#c8ccd4"))   // subtle light-grey corner margin marks
         };
     case ThemeId::KatsujiLight:
         return ThemePalette{
@@ -34,7 +40,8 @@ ThemePalette themePalette(ThemeId id) {
             QColor(QStringLiteral("#ffffff")),
             QColor(QStringLiteral("#191919")),
             QColor(QStringLiteral("#b8b5ad")),
-            QColor(QStringLiteral("#706c64"))
+            QColor(QStringLiteral("#706c64")),
+            QColor(QStringLiteral("#c8ccd4"))
         };
     case ThemeId::MonasteryParchment:
         return ThemePalette{
@@ -50,13 +57,17 @@ ThemePalette themePalette(ThemeId id) {
             QColor(QStringLiteral("#fbf7ee")),  // warm parchment page
             QColor(QStringLiteral("#241e17")),
             QColor(QStringLiteral("#b8aa92")),
-            QColor(QStringLiteral("#7b6e5c"))
+            QColor(QStringLiteral("#7b6e5c")),
+            QColor(QStringLiteral("#cbbda6"))   // warm parchment corner margin marks
         };
     }
     return themePalette(ThemeId::KatsujiDark);
 }
 
 QString themeStyleSheet(const ThemePalette& p) {
+    const QString checkedBg = (p.id == ThemeId::KatsujiDark)
+        ? QStringLiteral("#16181d")
+        : p.chromeAltBg.darker(108).name();
     return QStringLiteral(R"(
         QMainWindow, QDialog {
             background-color: %1;
@@ -87,15 +98,17 @@ QString themeStyleSheet(const ThemePalette& p) {
             color: %3;
             border: 1px solid %6;
             border-radius: 4px;
-            padding: 3px 8px;
+            padding: 4px 7px;
         }
         QToolButton:hover, QPushButton:hover {
             border-color: %5;
+            background-color: %7;
         }
         QToolButton:checked {
-            background-color: %5;
-            color: #161616;
-            border-color: %5;
+            background-color: %7;
+            color: %3;
+            border: 1px solid %5;
+            border-bottom: 2px solid %5;
         }
         QComboBox, QSpinBox, QDoubleSpinBox, QLineEdit {
             background-color: %2;
@@ -136,7 +149,85 @@ QString themeStyleSheet(const ThemePalette& p) {
             p.chromeText.name(),
             p.chromeMuted.name(),
             p.accent.name(),
-            p.border.name());
+            p.border.name(),
+            checkedBg);
+}
+
+QIcon makeToolbarIcon(ToolbarIconKind kind, const ThemePalette& palette) {
+    constexpr int logical = 20;
+    constexpr int dpr = 2;
+    QPixmap pm(logical * dpr, logical * dpr);
+    pm.setDevicePixelRatio(dpr);
+    pm.fill(Qt::transparent);
+
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setRenderHint(QPainter::TextAntialiasing, true);
+
+    const QColor fg = palette.chromeText;
+    const QColor accent = palette.accent;
+
+    auto drawGlyph = [&](const QString& ch, bool bold, bool italic, double ptSize, QRectF rect) {
+        QFont f(QStringLiteral("Liberation Serif"));
+        f.setStyleHint(QFont::Serif);
+        f.setBold(bold);
+        f.setItalic(italic);
+        f.setPointSizeF(ptSize);
+        p.setFont(f);
+        p.setPen(fg);
+        p.drawText(rect, Qt::AlignCenter, ch);
+    };
+
+    auto drawAlignLines = [&](Qt::Alignment align) {
+        QPen pen(fg, 1.8, Qt::SolidLine, Qt::RoundCap);
+        p.setPen(pen);
+        const double ys[4] = {4.5, 8.2, 11.9, 15.6};
+        const double widths[4] = {14.0, 9.5, 13.0, 8.0};
+        const double leftMargin = 3.0;
+        const double fullWidth = 14.0;
+
+        for (int i = 0; i < 4; ++i) {
+            const double w = (align == Qt::AlignJustify) ? fullWidth : widths[i];
+            double x0 = leftMargin;
+            if (align == Qt::AlignHCenter) {
+                x0 = leftMargin + (fullWidth - w) * 0.5;
+            } else if (align == Qt::AlignRight) {
+                x0 = leftMargin + (fullWidth - w);
+            }
+            p.drawLine(QPointF(x0, ys[i]), QPointF(x0 + w, ys[i]));
+        }
+    };
+
+    switch (kind) {
+    case ToolbarIconKind::Bold:
+        drawGlyph(QStringLiteral("B"), true, false, 13.5, QRectF(0, 0, logical, logical));
+        break;
+    case ToolbarIconKind::Italic:
+        drawGlyph(QStringLiteral("I"), false, true, 14.0, QRectF(0, 0, logical, logical));
+        break;
+    case ToolbarIconKind::Underline:
+        drawGlyph(QStringLiteral("U"), false, false, 12.5, QRectF(0, -1.5, logical, logical - 1.0));
+        p.setPen(QPen(accent, 1.8, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(QPointF(4.5, 16.5), QPointF(15.5, 16.5));
+        break;
+    case ToolbarIconKind::AlignLeft:
+        drawAlignLines(Qt::AlignLeft);
+        break;
+    case ToolbarIconKind::AlignCenter:
+        drawAlignLines(Qt::AlignHCenter);
+        break;
+    case ToolbarIconKind::AlignRight:
+        drawAlignLines(Qt::AlignRight);
+        break;
+    case ToolbarIconKind::AlignJustify:
+        drawAlignLines(Qt::AlignJustify);
+        break;
+    }
+
+    p.end();
+    QIcon icon;
+    icon.addPixmap(pm);
+    return icon;
 }
 
 } // namespace katsuji

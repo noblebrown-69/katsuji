@@ -76,6 +76,31 @@ StyleId StyleManager::styleFromBlock(const QTextBlock& block) const {
     return StyleId::Body;
 }
 
+QFont StyleManager::bodyFont() const {
+    const NamedStyle& s = style(StyleId::Body);
+    QFont font(s.fontFamily);
+    font.setPointSizeF(s.pointSize);
+    font.setBold(s.bold);
+    font.setItalic(s.italic);
+    font.setKerning(true);
+    return font;
+}
+
+QTextCharFormat StyleManager::charFormatForStyle(StyleId id) const {
+    const NamedStyle& s = style(id);
+    QTextCharFormat cf;
+    QFont font(s.fontFamily);
+    font.setPointSizeF(s.pointSize);
+    font.setBold(s.bold);
+    font.setItalic(s.italic);
+    font.setKerning(true);
+    cf.setFont(font);
+    if (s.foreground.isValid()) {
+        cf.setForeground(s.foreground);
+    }
+    return cf;
+}
+
 void StyleManager::applyStyle(QTextCursor& cursor, StyleId id) const {
     const NamedStyle& s = style(id);
 
@@ -113,6 +138,7 @@ void StyleManager::applyStyle(QTextCursor& cursor, StyleId id) const {
     blockCursor.mergeBlockFormat(bf);
     blockCursor.mergeCharFormat(cf);
     cursor.setBlockCharFormat(cf);
+    cursor.setCharFormat(cf);
 
     cursor.endEditBlock();
 }

@@ -21,10 +21,10 @@ enum class PaperPreset {
 
 struct PageLayoutConfig {
     PaperPreset preset = PaperPreset::UsLetter;
-    double marginTopIn = 1.0;
-    double marginBottomIn = 1.0;
-    double marginLeftIn = 1.0;
-    double marginRightIn = 1.0;
+    double marginTopIn = 0.5;
+    double marginBottomIn = 0.5;
+    double marginLeftIn = 0.5;
+    double marginRightIn = 0.5;
     QString headerTemplate;                 // supports {page}, {pages}, {title}
     QString footerTemplate = QStringLiteral("{page} / {pages}");
     QString documentTitle;

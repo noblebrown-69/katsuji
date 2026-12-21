@@ -26,6 +26,8 @@ public:
     void setPageLayoutConfig(const PageLayoutConfig& cfg);
     const PageLayoutConfig& pageLayoutConfig() const { return layout_; }
     void applyTheme(const ThemePalette& palette);
+    void setShowMarginGuides(bool show);
+    bool showMarginGuides() const { return showMarginGuides_; }
 
     void applyTypography(const TypographySettings& t);
     void insertPageBreak();
@@ -46,6 +48,7 @@ private:
     PageLayoutConfig layout_;
     ThemePalette palette_;
     int footnoteCounter_ = 0;
+    bool showMarginGuides_ = true;
 };
 
 // Studio desk scroll container that centers the ink-on-paper page sheet.

@@ -3,6 +3,7 @@
 #include "document_view.h"
 #include "find_replace.h"
 #include "font_picker.h"
+#include "main_window.h"
 #include "page_layout.h"
 #include "style_manager.h"
 #include "table_ops.h"
@@ -11,6 +12,7 @@
 #include <QApplication>
 #include <QDir>
 #include <QIcon>
+#include <QKeyEvent>
 #include <QPixmap>
 #include <QFile>
 #include <QFileInfo>
@@ -76,6 +78,24 @@ int runSelfTest() {
     check(!typo.family.isEmpty(), "FontPicker resolves installed system font family", passed, failed);
     check(!qApp->windowIcon().isNull() && !QPixmap(QStringLiteral(":/icons/katsuji.png")).isNull(),
           "Embedded multi-size QIcon and :/icons/katsuji.png resource are non-null", passed, failed);
+    check(qFuzzyCompare(layout.marginTopIn, 0.5) && qFuzzyCompare(layout.marginBottomIn, 0.5) &&
+              qFuzzyCompare(layout.marginLeftIn, 0.5) && qFuzzyCompare(layout.marginRightIn, 0.5),
+          "Default PageLayoutConfig margins are 0.5 in on all four sides", passed, failed);
+
+    // Tab-key regression check on a fresh MainWindow
+    {
+        MainWindow mw(tmpDir.path());
+        PageTextEdit* mwEd = mw.documentView()->editor();
+        const TypographySettings beforeTab = mw.fontPicker()->currentTypography();
+        QKeyEvent tabPress(QEvent::KeyPress, Qt::Key_Tab, Qt::NoModifier, QStringLiteral("\t"));
+        QApplication::sendEvent(mwEd, &tabPress);
+        const TypographySettings afterTab = mw.fontPicker()->currentTypography();
+        check(mwEd->toPlainText() == QStringLiteral("\t") &&
+                  afterTab.family == beforeTab.family &&
+                  qFuzzyCompare(afterTab.pointSize, beforeTab.pointSize) &&
+                  afterTab.pointSize >= 11.0,
+              "Pressing Tab inserts \\t without changing font family or point size", passed, failed);
+    }
 
     // 2. Build multi-page document with styles, headings, custom fonts, footnote, table
     QTextCursor c = editor->textCursor();

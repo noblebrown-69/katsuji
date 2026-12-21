@@ -28,7 +28,8 @@ PageTextEdit::PageTextEdit(QWidget* parent) : QTextEdit(parent) {
     setUndoRedoEnabled(true);
     setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    setTabStopDistance(36.0);
+    setTabChangesFocus(false);
+    setTabStopDistance(48.0); // 0.5 in at 96 DPI
 
     palette_ = themePalette(ThemeId::KatsujiDark);
     applyTheme(palette_);
@@ -78,6 +79,12 @@ void PageTextEdit::syncDocumentPageGeometry() {
 
     const int pageCount = qMax(1, document()->pageCount());
     setFixedHeight(static_cast<int>(std::round(pageCount * pagePx.height())));
+}
+
+void PageTextEdit::setShowMarginGuides(bool show) {
+    if (showMarginGuides_ == show) return;
+    showMarginGuides_ = show;
+    viewport()->update();
 }
 
 void PageTextEdit::applyTheme(const ThemePalette& palette) {
@@ -249,6 +256,37 @@ void PageTextEdit::paintEvent(QPaintEvent* event) {
             p.drawLine(QPointF(0.0, topY), QPointF(pageW, topY));
             p.setPen(QPen(palette_.border, 1.0, Qt::DashLine));
             p.drawLine(QPointF(12.0, topY + 2.0), QPointF(pageW - 12.0, topY + 2.0));
+        }
+
+        // Subtle light-grey L-shaped corner crop marks indicating the 4 text-area margin corners
+        if (showMarginGuides_) {
+            const double x0 = layout_.marginLeftIn * 96.0;
+            const double x1 = pageW - layout_.marginRightIn * 96.0;
+            const double y0 = topY + layout_.marginTopIn * 96.0;
+            const double y1 = topY + pageH - layout_.marginBottomIn * 96.0;
+            const double arm = 15.0;
+
+            p.save();
+            p.setRenderHint(QPainter::Antialiasing, false);
+            p.setPen(QPen(palette_.marginGuide, 1.0));
+
+            // Top-left corner (extends left & up into margin)
+            p.drawLine(QPointF(qMax(2.0, x0 - arm), y0), QPointF(x0, y0));
+            p.drawLine(QPointF(x0, qMax(topY + 2.0, y0 - arm)), QPointF(x0, y0));
+
+            // Top-right corner (extends right & up into margin)
+            p.drawLine(QPointF(x1, y0), QPointF(qMin(pageW - 2.0, x1 + arm), y0));
+            p.drawLine(QPointF(x1, qMax(topY + 2.0, y0 - arm)), QPointF(x1, y0));
+
+            // Bottom-left corner (extends left & down into margin)
+            p.drawLine(QPointF(qMax(2.0, x0 - arm), y1), QPointF(x0, y1));
+            p.drawLine(QPointF(x0, y1), QPointF(x0, qMin(topY + pageH - 2.0, y1 + arm)));
+
+            // Bottom-right corner (extends right & down into margin)
+            p.drawLine(QPointF(x1, y1), QPointF(qMin(pageW - 2.0, x1 + arm), y1));
+            p.drawLine(QPointF(x1, y1), QPointF(x1, qMin(topY + pageH - 2.0, y1 + arm)));
+
+            p.restore();
         }
 
         p.setPen(palette_.headerFooterText);

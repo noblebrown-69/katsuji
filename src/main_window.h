@@ -10,6 +10,7 @@
 
 #include <QMainWindow>
 
+class QAction;
 class QComboBox;
 class QDockWidget;
 class QLabel;
@@ -22,6 +23,8 @@ class MainWindow : public QMainWindow {
 public:
     explicit MainWindow(const QString& portableDocsDir, QWidget* parent = nullptr);
     bool openFilePath(const QString& filePath);
+    DocumentView* documentView() const { return docView_; }
+    FontPicker* fontPicker() const { return fontPicker_; }
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -31,6 +34,8 @@ private:
     void buildMenus();
     void buildToolbars();
     void applyTheme(ThemeId id);
+    void updateToolbarIcons(const ThemePalette& p);
+    void resetEmptyDocumentStyle();
     void updateWindowTitle();
     void updateStatusBar();
     void refreshOutline();
@@ -59,6 +64,14 @@ private:
     QDockWidget* outlineDock_ = nullptr;
     FindReplaceBar* findBar_ = nullptr;
     QTimer* outlineTimer_ = nullptr;
+
+    QAction* boldAct_ = nullptr;
+    QAction* italicAct_ = nullptr;
+    QAction* underlineAct_ = nullptr;
+    QAction* alignLeftAct_ = nullptr;
+    QAction* alignCenterAct_ = nullptr;
+    QAction* alignRightAct_ = nullptr;
+    QAction* alignJustifyAct_ = nullptr;
 
     QLabel* statsLabel_ = nullptr;
     QLabel* fontStatusLabel_ = nullptr;
