@@ -1,0 +1,7 @@
+build/
+AppDir/
+*.AppImage
+*.o
+*.user
+.DS_Store
+compile_commands.json

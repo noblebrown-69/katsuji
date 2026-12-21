@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Katsuji
+Comment=Lean native Qt6 C++ word processor with WYSIWYG typography
+Exec=katsuji %F
+Icon=katsuji
+Categories=Office;WordProcessor;
+MimeType=text/html;text/markdown;application/vnd.oasis.opendocument.text;application/vnd.openxmlformats-officedocument.wordprocessingml.document;
+Terminal=false
