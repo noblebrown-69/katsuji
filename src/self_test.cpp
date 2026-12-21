@@ -1,5 +1,8 @@
 #include "self_test.h"
+#include "autosave.h"
 #include "doc_io.h"
+#include "ruler_widget.h"
+#include "spell_checker.h"
 #include "document_view.h"
 #include "find_replace.h"
 #include "font_picker.h"
@@ -47,7 +50,7 @@ QByteArray readFirstBytes(const QString& path, int n) {
 } // namespace
 
 int runSelfTest() {
-    std::printf("=== Katsuji v0.1 Self-Test Suite ===\n");
+    std::printf("=== Katsuji v0.2 Self-Test Suite ===\n");
     int passed = 0;
     int failed = 0;
 
@@ -226,6 +229,77 @@ int runSelfTest() {
           "Export .pdf succeeds", passed, failed);
     check(QFileInfo(pdfPath).size() > 1000 && readFirstBytes(pdfPath, 5) == QByteArrayLiteral("%PDF-"),
           "Verify .pdf is non-empty with valid %PDF- header", passed, failed);
+
+    // 6. v0.2 Autosave atomic write & untitled crash recovery
+    {
+        AutosaveManager am(tmpDir.path());
+        const QString namedPath = tmpDir.filePath(QStringLiteral("atomic-test.katsuji"));
+        QString statusMsg;
+        check(am.performSave(namedPath, editor->document(), layout, styles, &statusMsg, &err) &&
+                  QFileInfo(namedPath).size() > 100 && statusMsg.startsWith(QStringLiteral("Autosaved")),
+              "Autosave atomic write creates valid named document", passed, failed);
+
+        check(am.performSave(QString(), editor->document(), layout, styles, &statusMsg, &err) &&
+                  am.hasRecoverySnapshot(),
+              "Untitled autosave creates crash-recovery snapshot", passed, failed);
+
+        QTextDocument recoveredDoc;
+        check(loadDocument(am.recoveryFilePath(), &recoveredDoc, styles, &err) &&
+                  recoveredDoc.toPlainText().contains(QStringLiteral("Chapter 1: Lean Typography")),
+              "Crash-recovery snapshot reloads cleanly", passed, failed);
+
+        am.clearRecoverySnapshot();
+        check(!am.hasRecoverySnapshot(),
+              "Recovery snapshot is removed cleanly on clear", passed, failed);
+    }
+
+    // 7. v0.2 Live Hunspell spellcheck + suggestions + portable user dictionary
+    {
+        const QString dictPath = tmpDir.filePath(QStringLiteral(".katsuji-dict.txt"));
+        SpellChecker sc;
+        const bool ready = sc.initialize(dictPath);
+        check(ready, "Hunspell SpellChecker initializes en_US dictionary", passed, failed);
+        if (ready) {
+            check(sc.checkWord(QStringLiteral("typography")) &&
+                      !sc.checkWord(QStringLiteral("mispelled")) &&
+                      !sc.checkWord(QStringLiteral("teh")),
+                  "Spellcheck accepts valid words and flags misspellings", passed, failed);
+
+            const QStringList sugs = sc.suggest(QStringLiteral("mispelled"), 6);
+            check(!sugs.isEmpty() && sugs.contains(QStringLiteral("misspelled")),
+                  "Spellcheck returns valid suggestions for misspelling", passed, failed);
+
+            const QString customWord = QStringLiteral("Katsujipressword");
+            check(!sc.checkWord(customWord) && sc.addWord(customWord) && sc.checkWord(customWord),
+                  "Spellcheck addWord() accepts custom word immediately", passed, failed);
+
+            SpellChecker scReload;
+            check(scReload.initialize(dictPath) && scReload.checkWord(customWord),
+                  "Custom dictionary persists across SpellChecker instances", passed, failed);
+        }
+    }
+
+    // 8. v0.2 Interactive ruler indents & tab stops
+    {
+        QTextDocument rulerDoc;
+        QTextCursor rc(&rulerDoc);
+        rc.insertText(QStringLiteral("Indented paragraph with custom tab stops."));
+        ParagraphRulerState st;
+        st.firstLineIndentPx = 36.0;
+        st.leftIndentPx = 24.0;
+        st.rightIndentPx = 48.0;
+        st.tabStopsPx = {96.0, 192.0, 288.0};
+        applyParagraphRulerState(rc, st);
+
+        const ParagraphRulerState readBack = readParagraphRulerState(rc.blockFormat());
+        check(qFuzzyCompare(readBack.firstLineIndentPx, 36.0) &&
+                  qFuzzyCompare(readBack.leftIndentPx, 24.0) &&
+                  qFuzzyCompare(readBack.rightIndentPx, 48.0) &&
+                  readBack.tabStopsPx.size() == 3 &&
+                  qFuzzyCompare(readBack.tabStopsPx[0], 96.0) &&
+                  qFuzzyCompare(readBack.tabStopsPx[2], 288.0),
+              "Ruler indents and tab stops round-trip through QTextBlockFormat", passed, failed);
+    }
 
     std::printf("=== Result: %d passed, %d failed (odt=%lld B, docx=%lld B, md=%lld B, pdf=%lld B) ===\n",
                 passed, failed,

@@ -17,8 +17,10 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QSettings>
 #include <QStatusBar>
 #include <QTextBlock>
+#include <QTime>
 #include <QTimer>
 #include <QToolBar>
 #include <QVBoxLayout>
@@ -29,6 +31,12 @@ MainWindow::MainWindow(const QString& portableDocsDir, QWidget* parent)
     : QMainWindow(parent), portableDocsDir_(portableDocsDir) {
     resize(1240, 860);
     setWindowIcon(qApp->windowIcon());
+
+    const QString userDict = QDir(portableDocsDir_).filePath(QStringLiteral(".katsuji-dict.txt"));
+    spellChecker_.initialize(userDict);
+    autosaveManager_ = new AutosaveManager(portableDocsDir_, this);
+    connect(autosaveManager_, &AutosaveManager::saveRequested, this, &MainWindow::performAutosave);
+
     buildUi();
     buildMenus();
     buildToolbars();
@@ -36,6 +44,8 @@ MainWindow::MainWindow(const QString& portableDocsDir, QWidget* parent)
     syncFormatControlsFromCursor();
     updateWindowTitle();
     updateStatusBar();
+
+    QTimer::singleShot(0, this, &MainWindow::checkCrashRecovery);
 }
 
 void MainWindow::buildUi() {
@@ -60,9 +70,16 @@ void MainWindow::buildUi() {
     outlineDock_->setMinimumWidth(210);
     addDockWidget(Qt::LeftDockWidgetArea, outlineDock_);
 
+    QSettings settings(QStringLiteral("noblebrown-69"), QStringLiteral("Katsuji"));
+    docView_->editor()->setSpellChecker(&spellChecker_, &styleManager_);
+    docView_->editor()->setSpellcheckEnabled(settings.value(QStringLiteral("view/spellcheck"), true).toBool());
+    docView_->setRulerVisible(settings.value(QStringLiteral("view/ruler"), true).toBool());
+
     statsLabel_ = new QLabel(this);
+    autosaveLabel_ = new QLabel(this);
     fontStatusLabel_ = new QLabel(this);
     statusBar()->addWidget(statsLabel_, 1);
+    statusBar()->addPermanentWidget(autosaveLabel_);
     statusBar()->addPermanentWidget(fontStatusLabel_);
 
     outlineTimer_ = new QTimer(this);
@@ -73,6 +90,9 @@ void MainWindow::buildUi() {
     connect(docView_->editor(), &QTextEdit::textChanged, this, [this]() {
         outlineTimer_->start();
         updateStatusBar();
+        if (autosaveManager_ && docView_->editor()->document()->isModified()) {
+            autosaveManager_->notifyDocumentModified();
+        }
     });
     connect(docView_->editor(), &QTextEdit::cursorPositionChanged,
             this, &MainWindow::syncFormatControlsFromCursor);
@@ -107,6 +127,12 @@ void MainWindow::buildMenus() {
     fileMenu->addAction(QStringLiteral("Export &PDF..."), QKeySequence(QStringLiteral("Ctrl+Shift+P")),
                         this, &MainWindow::actionExportPdf);
     fileMenu->addAction(QStringLiteral("Page Se&tup..."), this, &MainWindow::actionPageSetup);
+    auto* autosaveAct = fileMenu->addAction(QStringLiteral("&Autosave"));
+    autosaveAct->setCheckable(true);
+    autosaveAct->setChecked(autosaveManager_->isEnabled());
+    connect(autosaveAct, &QAction::toggled, this, [this](bool on) {
+        autosaveManager_->setEnabled(on);
+    });
     fileMenu->addSeparator();
     fileMenu->addAction(QStringLiteral("&Quit"), QKeySequence::Quit, this, &QWidget::close);
 
@@ -174,6 +200,22 @@ void MainWindow::buildMenus() {
     marginGuidesAct->setChecked(true);
     connect(marginGuidesAct, &QAction::toggled, this, [this](bool on) {
         docView_->editor()->setShowMarginGuides(on);
+    });
+    auto* rulerAct = viewMenu->addAction(QStringLiteral("Show &Ruler"));
+    rulerAct->setCheckable(true);
+    rulerAct->setChecked(docView_->isRulerVisible());
+    connect(rulerAct, &QAction::toggled, this, [this](bool on) {
+        docView_->setRulerVisible(on);
+        QSettings(QStringLiteral("noblebrown-69"), QStringLiteral("Katsuji"))
+            .setValue(QStringLiteral("view/ruler"), on);
+    });
+    auto* spellAct = viewMenu->addAction(QStringLiteral("&Spellcheck"));
+    spellAct->setCheckable(true);
+    spellAct->setChecked(docView_->editor()->isSpellcheckEnabled());
+    connect(spellAct, &QAction::toggled, this, [this](bool on) {
+        docView_->editor()->setSpellcheckEnabled(on);
+        QSettings(QStringLiteral("noblebrown-69"), QStringLiteral("Katsuji"))
+            .setValue(QStringLiteral("view/spellcheck"), on);
     });
     viewMenu->addSeparator();
     auto* themeMenu = viewMenu->addMenu(QStringLiteral("&Theme"));
@@ -400,6 +442,9 @@ void MainWindow::syncFormatControlsFromCursor() {
         if (alignLeftAct_) alignLeftAct_->setChecked(true);
     }
 
+    if (docView_ && docView_->ruler()) {
+        docView_->ruler()->setParagraphState(readParagraphRulerState(bf));
+    }
     syncingUi_ = false;
     updateStatusBar();
 }
@@ -442,12 +487,20 @@ void MainWindow::actionOpen() {
 bool MainWindow::actionSave() {
     if (currentFilePath_.isEmpty()) return actionSaveAs();
     QString err;
-    if (!saveDocument(currentFilePath_, docView_->editor()->document(),
-                      docView_->pageLayoutConfig(), styleManager_, &err)) {
+    if (!saveDocumentAtomic(currentFilePath_, docView_->editor()->document(),
+                            docView_->pageLayoutConfig(), styleManager_, &err)) {
         QMessageBox::warning(this, QStringLiteral("Save Failed"), err);
         return false;
     }
+    if (autosaveManager_) {
+        autosaveManager_->clearRecoverySnapshot();
+        autosaveManager_->stopTimers();
+    }
     docView_->editor()->document()->setModified(false);
+    if (autosaveLabel_) {
+        autosaveLabel_->setText(QStringLiteral("Saved · %1   ")
+                                    .arg(QTime::currentTime().toString(QStringLiteral("h:mm AP"))));
+    }
     updateWindowTitle();
     return true;
 }
@@ -530,9 +583,60 @@ bool MainWindow::maybeSave() {
     return true;
 }
 
+void MainWindow::performAutosave() {
+    if (!autosaveManager_ || !autosaveManager_->isEnabled()) return;
+    if (!docView_->editor()->document()->isModified()) return;
+
+    QString status;
+    QString err;
+    if (autosaveManager_->performSave(currentFilePath_, docView_->editor()->document(),
+                                      docView_->pageLayoutConfig(), styleManager_, &status, &err)) {
+        if (!currentFilePath_.isEmpty()) {
+            docView_->editor()->document()->setModified(false);
+            updateWindowTitle();
+        }
+        if (autosaveLabel_) {
+            autosaveLabel_->setText(status + QStringLiteral("   "));
+        }
+    }
+}
+
+void MainWindow::checkCrashRecovery() {
+    if (!autosaveManager_ || !currentFilePath_.isEmpty() || !isVisible()) return;
+    if (!autosaveManager_->hasRecoverySnapshot()) return;
+
+    const auto reply = QMessageBox::question(
+        this,
+        QStringLiteral("Restore Unsaved Document — Katsuji"),
+        QStringLiteral("Katsuji found an unsaved crash-recovery snapshot from an earlier session.\nWould you like to restore it?"),
+        QMessageBox::Yes | QMessageBox::No,
+        QMessageBox::Yes);
+
+    if (reply == QMessageBox::Yes) {
+        QString err;
+        if (loadDocument(autosaveManager_->recoveryFilePath(),
+                         docView_->editor()->document(), styleManager_, &err)) {
+            docView_->editor()->document()->setModified(true);
+            refreshOutline();
+            syncFormatControlsFromCursor();
+            updateWindowTitle();
+            if (autosaveLabel_) autosaveLabel_->setText(QStringLiteral("Recovered unsaved draft   "));
+        }
+    } else {
+        autosaveManager_->clearRecoverySnapshot();
+    }
+}
+
 void MainWindow::closeEvent(QCloseEvent* event) {
-    if (maybeSave()) event->accept();
-    else event->ignore();
+    if (maybeSave()) {
+        if (autosaveManager_) {
+            autosaveManager_->stopTimers();
+            autosaveManager_->clearRecoverySnapshot();
+        }
+        event->accept();
+    } else {
+        event->ignore();
+    }
 }
 
 } // namespace katsuji

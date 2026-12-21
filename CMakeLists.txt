@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(Katsuji VERSION 0.1.0 LANGUAGES CXX)
+project(Katsuji VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -9,6 +9,8 @@ set(CMAKE_AUTOUIC ON)
 
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets PrintSupport Xml)
 find_package(ZLIB REQUIRED)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(HUNSPELL REQUIRED IMPORTED_TARGET hunspell)
 
 add_executable(katsuji
     src/main.cpp
@@ -26,6 +28,12 @@ add_executable(katsuji
     src/table_ops.cpp
     src/find_replace.h
     src/find_replace.cpp
+    src/autosave.h
+    src/autosave.cpp
+    src/spell_checker.h
+    src/spell_checker.cpp
+    src/ruler_widget.h
+    src/ruler_widget.cpp
     src/document_view.h
     src/document_view.cpp
     src/zip_min.h
@@ -46,6 +54,7 @@ target_link_libraries(katsuji PRIVATE
     Qt6::PrintSupport
     Qt6::Xml
     ZLIB::ZLIB
+    PkgConfig::HUNSPELL
 )
 
 target_compile_options(katsuji PRIVATE

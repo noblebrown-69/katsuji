@@ -43,7 +43,7 @@ QIcon buildAppIcon() {
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("Katsuji"));
-    app.setApplicationVersion(QStringLiteral("0.1.0"));
+    app.setApplicationVersion(QStringLiteral("0.2.0"));
     app.setOrganizationName(QStringLiteral("noblebrown-69"));
     app.setDesktopFileName(QStringLiteral("katsuji"));
     app.setWindowIcon(buildAppIcon());

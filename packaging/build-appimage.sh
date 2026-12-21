@@ -38,10 +38,22 @@ rm -rf AppDir
     --desktop-file "$ROOT_DIR/packaging/katsuji.desktop" \
     --output appimage
 
+# Bundle Hunspell en_US dictionary inside AppDir so spellcheck works 100% offline on any Linux box
+if [ -f /usr/share/hunspell/en_US.aff ] && [ -f /usr/share/hunspell/en_US.dic ]; then
+    mkdir -p AppDir/usr/share/katsuji/dicts
+    cp -a /usr/share/hunspell/en_US.aff /usr/share/hunspell/en_US.dic AppDir/usr/share/katsuji/dicts/
+    NEED_RESQUASH=1
+else
+    NEED_RESQUASH=0
+fi
+
 OFFSCREEN_SO="$(find /usr/lib -name libqoffscreen.so 2>/dev/null | head -n 1 || true)"
 if [ -n "$OFFSCREEN_SO" ] && [ ! -f AppDir/usr/plugins/platforms/libqoffscreen.so ]; then
     mkdir -p AppDir/usr/plugins/platforms
     cp -a "$OFFSCREEN_SO" AppDir/usr/plugins/platforms/
+    NEED_RESQUASH=1
+fi
+if [ "$NEED_RESQUASH" -eq 1 ]; then
     "$LINUXDEPLOY" --appimage-extract-and-run --appdir AppDir --output appimage
 fi
 

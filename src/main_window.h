@@ -1,6 +1,8 @@
 #pragma once
 
+#include "autosave.h"
 #include "document_view.h"
+#include "spell_checker.h"
 #include "find_replace.h"
 #include "font_picker.h"
 #include "outline_panel.h"
@@ -36,6 +38,8 @@ private:
     void applyTheme(ThemeId id);
     void updateToolbarIcons(const ThemePalette& p);
     void resetEmptyDocumentStyle();
+    void performAutosave();
+    void checkCrashRecovery();
     void updateWindowTitle();
     void updateStatusBar();
     void refreshOutline();
@@ -57,6 +61,8 @@ private:
     ThemeId currentTheme_ = ThemeId::KatsujiDark;
 
     StyleManager styleManager_;
+    SpellChecker spellChecker_;
+    AutosaveManager* autosaveManager_ = nullptr;
     DocumentView* docView_ = nullptr;
     FontPicker* fontPicker_ = nullptr;
     QComboBox* styleCombo_ = nullptr;
@@ -74,6 +80,7 @@ private:
     QAction* alignJustifyAct_ = nullptr;
 
     QLabel* statsLabel_ = nullptr;
+    QLabel* autosaveLabel_ = nullptr;
     QLabel* fontStatusLabel_ = nullptr;
     bool syncingUi_ = false;
 };

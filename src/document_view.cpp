@@ -1,11 +1,14 @@
 #include "document_view.h"
 
 #include <QAbstractTextDocumentLayout>
+#include <QAction>
+#include <QContextMenuEvent>
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QGraphicsDropShadowEffect>
 #include <QHBoxLayout>
 #include <QImage>
+#include <QMenu>
 #include <QPainter>
 #include <QRegularExpression>
 #include <QScrollArea>
@@ -16,6 +19,7 @@
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QTextImageFormat>
+#include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <cmath>
@@ -34,6 +38,14 @@ PageTextEdit::PageTextEdit(QWidget* parent) : QTextEdit(parent) {
     palette_ = themePalette(ThemeId::KatsujiDark);
     applyTheme(palette_);
     setPageLayoutConfig(layout_);
+
+    spellTimer_ = new QTimer(this);
+    spellTimer_->setSingleShot(true);
+    spellTimer_->setInterval(250);
+    connect(spellTimer_, &QTimer::timeout, this, &PageTextEdit::refreshSpellcheck);
+
+    connect(this, &QTextEdit::textChanged, this, &PageTextEdit::scheduleSpellcheck);
+    connect(this, &QTextEdit::cursorPositionChanged, this, &PageTextEdit::scheduleSpellcheck);
 
     connect(document()->documentLayout(), &QAbstractTextDocumentLayout::documentSizeChanged,
             this, [this]() {
@@ -85,6 +97,56 @@ void PageTextEdit::setShowMarginGuides(bool show) {
     if (showMarginGuides_ == show) return;
     showMarginGuides_ = show;
     viewport()->update();
+}
+
+void PageTextEdit::setSpellChecker(SpellChecker* checker, const StyleManager* styles) {
+    spellChecker_ = checker;
+    styleManager_ = styles;
+    refreshSpellcheck();
+}
+
+void PageTextEdit::setSpellcheckEnabled(bool enabled) {
+    spellcheckEnabled_ = enabled;
+    if (!spellcheckEnabled_) {
+        setExtraSelections({});
+    } else {
+        refreshSpellcheck();
+    }
+}
+
+void PageTextEdit::scheduleSpellcheck() {
+    if (spellcheckEnabled_ && spellChecker_ && spellChecker_->isReady()) {
+        spellTimer_->start();
+    }
+}
+
+void PageTextEdit::refreshSpellcheck() {
+    if (!spellcheckEnabled_ || !spellChecker_ || !spellChecker_->isReady() || !styleManager_) {
+        setExtraSelections({});
+        return;
+    }
+
+    const int caretPos = textCursor().hasSelection() ? -1 : textCursor().position();
+    const QVector<MisspelledSpan> spans = spellChecker_->findMisspellings(document(), *styleManager_, caretPos);
+
+    QList<QTextEdit::ExtraSelection> extras;
+    extras.reserve(spans.size());
+
+    QTextCharFormat errFmt;
+    errFmt.setUnderlineStyle(QTextCharFormat::SpellCheckUnderline);
+    errFmt.setUnderlineColor(QColor(QStringLiteral("#d9534f")));
+
+    for (const MisspelledSpan& sp : spans) {
+        QTextEdit::ExtraSelection sel;
+        QTextCursor c(document());
+        c.setPosition(sp.start);
+        c.setPosition(sp.start + sp.length, QTextCursor::KeepAnchor);
+        sel.cursor = c;
+        sel.format = errFmt;
+        extras.append(sel);
+    }
+
+    setExtraSelections(extras);
 }
 
 void PageTextEdit::applyTheme(const ThemePalette& palette) {
@@ -147,7 +209,6 @@ void PageTextEdit::insertFootnote(const QString& footnoteText) {
     supFmt.setFontPointSize(qMax(7.0, supFmt.fontPointSize() * 0.72));
     c.insertText(QStringLiteral("[%1]").arg(num), supFmt);
 
-    // Append the numbered footnote entry at the end of the document under a rule.
     QTextCursor endCursor(document());
     endCursor.movePosition(QTextCursor::End);
     if (num == 1) {
@@ -224,6 +285,65 @@ DocumentStats PageTextEdit::computeStats() const {
     return st;
 }
 
+void PageTextEdit::contextMenuEvent(QContextMenuEvent* event) {
+    QMenu* menu = createStandardContextMenu();
+
+    if (spellcheckEnabled_ && spellChecker_ && spellChecker_->isReady()) {
+        QTextCursor wc = cursorForPosition(event->pos());
+        wc.select(QTextCursor::WordUnderCursor);
+        const QString word = wc.selectedText();
+        if (!word.isEmpty() && !spellChecker_->checkWord(word)) {
+            QAction* firstAct = menu->actions().isEmpty() ? nullptr : menu->actions().first();
+            const QStringList suggestions = spellChecker_->suggest(word, 6);
+
+            if (!suggestions.isEmpty()) {
+                for (const QString& sug : suggestions) {
+                    auto* act = new QAction(sug, menu);
+                    QFont boldFont = act->font();
+                    boldFont.setBold(true);
+                    act->setFont(boldFont);
+                    connect(act, &QAction::triggered, this, [this, wc, sug]() mutable {
+                        wc.beginEditBlock();
+                        wc.insertText(sug);
+                        wc.endEditBlock();
+                        setTextCursor(wc);
+                        refreshSpellcheck();
+                    });
+                    menu->insertAction(firstAct, act);
+                }
+            } else {
+                auto* noneAct = new QAction(QStringLiteral("(No spelling suggestions)"), menu);
+                noneAct->setEnabled(false);
+                menu->insertAction(firstAct, noneAct);
+            }
+
+            menu->insertSeparator(firstAct);
+
+            auto* addAct = new QAction(QStringLiteral("Add \"%1\" to Dictionary").arg(word), menu);
+            connect(addAct, &QAction::triggered, this, [this, word]() {
+                if (spellChecker_) {
+                    spellChecker_->addWord(word);
+                    refreshSpellcheck();
+                }
+            });
+            menu->insertAction(firstAct, addAct);
+
+            auto* ignAct = new QAction(QStringLiteral("Ignore \"%1\"").arg(word), menu);
+            connect(ignAct, &QAction::triggered, this, [this, word]() {
+                if (spellChecker_) {
+                    spellChecker_->ignoreWord(word);
+                    refreshSpellcheck();
+                }
+            });
+            menu->insertAction(firstAct, ignAct);
+            menu->insertSeparator(firstAct);
+        }
+    }
+
+    menu->exec(event->globalPos());
+    delete menu;
+}
+
 void PageTextEdit::paintEvent(QPaintEvent* event) {
     QTextEdit::paintEvent(event);
 
@@ -249,7 +369,6 @@ void PageTextEdit::paintEvent(QPaintEvent* event) {
     for (int page = 1; page <= totalPages; ++page) {
         const double topY = (page - 1) * pageH;
 
-        // Subtle page boundary rule between pages
         if (page > 1) {
             QPen sepPen(palette_.deskBg, 2.0);
             p.setPen(sepPen);
@@ -258,7 +377,6 @@ void PageTextEdit::paintEvent(QPaintEvent* event) {
             p.drawLine(QPointF(12.0, topY + 2.0), QPointF(pageW - 12.0, topY + 2.0));
         }
 
-        // Subtle light-grey L-shaped corner crop marks indicating the 4 text-area margin corners
         if (showMarginGuides_) {
             const double x0 = layout_.marginLeftIn * 96.0;
             const double x1 = pageW - layout_.marginRightIn * 96.0;
@@ -270,19 +388,15 @@ void PageTextEdit::paintEvent(QPaintEvent* event) {
             p.setRenderHint(QPainter::Antialiasing, false);
             p.setPen(QPen(palette_.marginGuide, 1.0));
 
-            // Top-left corner (extends left & up into margin)
             p.drawLine(QPointF(qMax(2.0, x0 - arm), y0), QPointF(x0, y0));
             p.drawLine(QPointF(x0, qMax(topY + 2.0, y0 - arm)), QPointF(x0, y0));
 
-            // Top-right corner (extends right & up into margin)
             p.drawLine(QPointF(x1, y0), QPointF(qMin(pageW - 2.0, x1 + arm), y0));
             p.drawLine(QPointF(x1, qMax(topY + 2.0, y0 - arm)), QPointF(x1, y0));
 
-            // Bottom-left corner (extends left & down into margin)
             p.drawLine(QPointF(qMax(2.0, x0 - arm), y1), QPointF(x0, y1));
             p.drawLine(QPointF(x0, y1), QPointF(x0, qMin(topY + pageH - 2.0, y1 + arm)));
 
-            // Bottom-right corner (extends right & down into margin)
             p.drawLine(QPointF(x1, y1), QPointF(qMin(pageW - 2.0, x1 + arm), y1));
             p.drawLine(QPointF(x1, y1), QPointF(x1, qMin(topY + pageH - 2.0, y1 + arm)));
 
@@ -314,6 +428,16 @@ void PageTextEdit::resizeEvent(QResizeEvent* event) {
 DocumentView::DocumentView(QWidget* parent) : QWidget(parent) {
     auto* rootLayout = new QVBoxLayout(this);
     rootLayout->setContentsMargins(0, 0, 0, 0);
+    rootLayout->setSpacing(0);
+
+    // Pinned horizontal ruler strip centered 1:1 with the page sheet
+    rulerStrip_ = new QWidget(this);
+    auto* rulerLayout = new QHBoxLayout(rulerStrip_);
+    rulerLayout->setContentsMargins(36, 0, 36, 0);
+    rulerLayout->setAlignment(Qt::AlignHCenter | Qt::AlignVCenter);
+    ruler_ = new RulerWidget(rulerStrip_);
+    rulerLayout->addWidget(ruler_);
+    rootLayout->addWidget(rulerStrip_);
 
     scrollArea_ = new QScrollArea(this);
     scrollArea_->setWidgetResizable(true);
@@ -322,7 +446,7 @@ DocumentView::DocumentView(QWidget* parent) : QWidget(parent) {
 
     deskWidget_ = new QWidget(scrollArea_);
     auto* deskLayout = new QHBoxLayout(deskWidget_);
-    deskLayout->setContentsMargins(36, 28, 36, 48);
+    deskLayout->setContentsMargins(36, 22, 36, 48);
     deskLayout->setAlignment(Qt::AlignHCenter | Qt::AlignTop);
 
     editor_ = new PageTextEdit(deskWidget_);
@@ -334,20 +458,38 @@ DocumentView::DocumentView(QWidget* parent) : QWidget(parent) {
 
     deskLayout->addWidget(editor_);
     scrollArea_->setWidget(deskWidget_);
-    rootLayout->addWidget(scrollArea_);
+    rootLayout->addWidget(scrollArea_, 1);
+
+    connect(ruler_, &RulerWidget::rulerStateChanged, this, [this](const ParagraphRulerState& st) {
+        QTextCursor c = editor_->textCursor();
+        applyParagraphRulerState(c, st);
+        editor_->setTextCursor(c);
+    });
 
     palette_ = themePalette(ThemeId::KatsujiDark);
     applyTheme(palette_);
 }
 
+void DocumentView::setRulerVisible(bool visible) {
+    rulerStrip_->setVisible(visible);
+}
+
+bool DocumentView::isRulerVisible() const {
+    return rulerStrip_->isVisible();
+}
+
 void DocumentView::setPageLayoutConfig(const PageLayoutConfig& cfg) {
     editor_->setPageLayoutConfig(cfg);
+    ruler_->setPageLayoutConfig(cfg);
     updatePageSheetGeometry();
 }
 
 void DocumentView::applyTheme(const ThemePalette& palette) {
     palette_ = palette;
     const QString bg = palette.deskBg.name();
+    rulerStrip_->setStyleSheet(QStringLiteral("QWidget { background-color: %1; border-bottom: 1px solid %2; }")
+                                   .arg(palette.chromeBg.name(), palette.border.name()));
+    ruler_->applyTheme(palette);
     scrollArea_->setStyleSheet(QStringLiteral("QScrollArea { background-color: %1; }").arg(bg));
     deskWidget_->setStyleSheet(QStringLiteral("QWidget { background-color: %1; }").arg(bg));
     editor_->applyTheme(palette);
