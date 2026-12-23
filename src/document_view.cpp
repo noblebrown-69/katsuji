@@ -44,6 +44,21 @@ PageTextEdit::PageTextEdit(QWidget* parent) : QTextEdit(parent) {
     spellTimer_->setInterval(250);
     connect(spellTimer_, &QTimer::timeout, this, &PageTextEdit::refreshSpellcheck);
 
+    // Safety net for any path that replaces the document contents (clear, setHtml,
+    // setMarkdown, undo of a load): Qt resets rootFrame()->frameFormat(), which drops
+    // the page margins to 0. Re-stamp them whenever they drift from the layout.
+    connect(document(), &QTextDocument::contentsChanged, this, [this]() {
+        const QTextFrameFormat f = document()->rootFrame()->frameFormat();
+        const double dpi = 96.0;
+        if (!qFuzzyCompare(f.leftMargin() + 1.0, layout_.marginLeftIn * dpi + 1.0) ||
+            !qFuzzyCompare(f.rightMargin() + 1.0, layout_.marginRightIn * dpi + 1.0) ||
+            !qFuzzyCompare(f.topMargin() + 1.0, layout_.marginTopIn * dpi + 1.0) ||
+            !qFuzzyCompare(f.bottomMargin() + 1.0, layout_.marginBottomIn * dpi + 1.0) ||
+            document()->documentMargin() != 0.0) {
+            syncDocumentPageGeometry();
+        }
+    });
+
     connect(this, &QTextEdit::textChanged, this, &PageTextEdit::scheduleSpellcheck);
     connect(this, &QTextEdit::cursorPositionChanged, this, &PageTextEdit::scheduleSpellcheck);
 
@@ -89,8 +104,21 @@ void PageTextEdit::syncDocumentPageGeometry() {
     rootFmt.setBottomMargin(bottomPx);
     document()->rootFrame()->setFrameFormat(rootFmt);
 
+    // Changing the root frame format does not re-lay-out an empty document, so the
+    // caret of a blank page would stay at the previous margin origin (e.g. after
+    // File > Page Setup on a fresh document). Force a relayout; this does not mark
+    // the document modified or touch the undo stack.
+    document()->markContentsDirty(0, document()->characterCount());
+
     const int pageCount = qMax(1, document()->pageCount());
     setFixedHeight(static_cast<int>(std::round(pageCount * pagePx.height())));
+}
+
+void PageTextEdit::restorePageGeometry() {
+    syncDocumentPageGeometry();
+    setTabStopDistance(48.0); // 0.5 in at 96 DPI
+    setTabChangesFocus(false);
+    viewport()->update();
 }
 
 void PageTextEdit::setShowMarginGuides(bool show) {

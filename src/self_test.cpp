@@ -12,7 +12,14 @@
 #include "table_ops.h"
 #include "zip_min.h"
 
+#include <QAbstractTextDocumentLayout>
+#include <QAction>
 #include <QApplication>
+#include <QImage>
+#include <QTextBlock>
+#include <QTextBlockFormat>
+#include <QTextFrame>
+#include <QTextFrameFormat>
 #include <QDir>
 #include <QIcon>
 #include <QKeyEvent>
@@ -23,7 +30,10 @@
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QTextTable>
+#include <QPoint>
+#include <QPointF>
 #include <cstdio>
+#include <cmath>
 
 namespace katsuji {
 
@@ -50,7 +60,7 @@ QByteArray readFirstBytes(const QString& path, int n) {
 } // namespace
 
 int runSelfTest() {
-    std::printf("=== Katsuji v0.2 Self-Test Suite ===\n");
+    std::printf("=== Katsuji v0.2.1 Self-Test Suite ===\n");
     int passed = 0;
     int failed = 0;
 
@@ -299,6 +309,188 @@ int runSelfTest() {
                   qFuzzyCompare(readBack.tabStopsPx[0], 96.0) &&
                   qFuzzyCompare(readBack.tabStopsPx[2], 288.0),
               "Ruler indents and tab stops round-trip through QTextBlockFormat", passed, failed);
+    }
+
+
+    // 9. v0.2.1 Regression: File > New (and every other document reset/load path) keeps page margins
+    {
+        auto marginsOk = [](PageTextEdit* ed, double l, double r, double t, double b) {
+            const QTextFrameFormat f = ed->document()->rootFrame()->frameFormat();
+            return std::fabs(f.leftMargin() - l) < 0.01 && std::fabs(f.rightMargin() - r) < 0.01 &&
+                   std::fabs(f.topMargin() - t) < 0.01 && std::fabs(f.bottomMargin() - b) < 0.01 &&
+                   ed->document()->documentMargin() == 0.0;
+        };
+        auto caretOrigin = [](PageTextEdit* ed) {
+            QTextCursor c(ed->document());
+            c.movePosition(QTextCursor::Start);
+            ed->setTextCursor(c);
+            QApplication::processEvents();
+            return ed->cursorRect().topLeft();
+        };
+        auto blockOrigin = [](PageTextEdit* ed) {
+            return ed->document()->documentLayout()->blockBoundingRect(ed->document()->begin()).topLeft();
+        };
+        auto findAction = [](MainWindow& mw, const QString& name) -> QAction* {
+            for (QAction* a : mw.findChildren<QAction*>()) {
+                QString t = a->text();
+                t.remove(QLatin1Char('&'));
+                if (t == name) return a;
+            }
+            return nullptr;
+        };
+
+        const QString docsDir = tmpDir.filePath(QStringLiteral("newdoc-docs"));
+        QDir().mkpath(docsDir);
+        MainWindow mw(docsDir);
+        mw.resize(1240, 860);
+        mw.show();
+        QApplication::processEvents();
+        PageTextEdit* ed = mw.documentView()->editor();
+        QAction* newAct = findAction(mw, QStringLiteral("New"));
+        check(newAct != nullptr, "File > New action exists in the menu bar", passed, failed);
+
+        check(marginsOk(ed, 48.0, 48.0, 48.0, 48.0) && caretOrigin(ed) == QPoint(48, 48),
+              "Startup: empty document has 0.5 in root-frame margins and caret at (48, 48)", passed, failed);
+
+        // Noble's workflow: make a document with non-default font, indents and tab stops, save it, File > New.
+        ed->insertPlainText(QStringLiteral("Margins scuffed draft"));
+        {
+            QTextCursor c = ed->textCursor();
+            QTextCharFormat cf;
+            cf.setFontFamilies({QStringLiteral("Liberation Sans")});
+            cf.setFontPointSize(16.0);
+            c.select(QTextCursor::Document);
+            c.mergeCharFormat(cf);
+            ParagraphRulerState st;
+            st.firstLineIndentPx = 36.0;
+            st.leftIndentPx = 24.0;
+            st.rightIndentPx = 48.0;
+            st.tabStopsPx = {96.0, 192.0};
+            applyParagraphRulerState(c, st);
+        }
+        const QString savedPath = QDir(docsDir).filePath(QStringLiteral("saved-draft.katsuji"));
+        check(saveDocument(savedPath, ed->document(), mw.documentView()->pageLayoutConfig(), styles, &err) &&
+                  QFileInfo(savedPath).size() > 50,
+              "Workflow: edited document (custom font, indents, tab stops) saves to .katsuji", passed, failed);
+        ed->document()->setModified(false);
+        if (newAct) newAct->trigger();
+        QApplication::processEvents();
+
+        check(ed->toPlainText().isEmpty() && !ed->document()->isModified(),
+              "File > New clears the editor into a fresh unmodified document", passed, failed);
+        check(marginsOk(ed, 48.0, 48.0, 48.0, 48.0),
+              "File > New keeps 0.5 in (48 px) root-frame margins on all four sides", passed, failed);
+        const QPoint newCaret = caretOrigin(ed);
+        check(newCaret == QPoint(48, 48),
+              "File > New: caret sits at the 0.5 in margin origin (48, 48), not (0, 0)", passed, failed);
+        const ParagraphRulerState freshRuler = readParagraphRulerState(ed->textCursor().blockFormat());
+        check(qFuzzyIsNull(freshRuler.firstLineIndentPx) && qFuzzyIsNull(freshRuler.leftIndentPx) &&
+                  qFuzzyIsNull(freshRuler.rightIndentPx) && freshRuler.tabStopsPx.isEmpty(),
+              "File > New resets paragraph indents and tab stops", passed, failed);
+        check(std::fabs(ed->tabStopDistance() - 48.0) < 0.01 && !ed->tabChangesFocus() &&
+                  ed->document()->defaultFont().family() == styles.bodyFont().family(),
+              "File > New keeps default body font, 0.5 in tab distance, Tab inserts tabs", passed, failed);
+        const double rulerLeft = mw.documentView()->pageLayoutConfig().marginLeftIn * 96.0;
+        check(std::fabs(rulerLeft - 48.0) < 0.01 && std::fabs(rulerLeft - newCaret.x()) < 0.01,
+              "File > New: ruler layout 0.5 in margin band lines up with the caret origin", passed, failed);
+
+        // Type into the fresh document: the text must land at the margin origin by the crop marks.
+        for (QChar ch : QStringLiteral("Margins scuffed")) {
+            QKeyEvent kp(QEvent::KeyPress, ch.unicode(), Qt::NoModifier, QString(ch));
+            QApplication::sendEvent(ed, &kp);
+        }
+        QApplication::processEvents();
+        const QPointF typedOrigin = blockOrigin(ed);
+        std::printf("  [INFO] after File > New + typing: text origin (%.1f, %.1f), caret was (%d, %d)\n",
+                    typedOrigin.x(), typedOrigin.y(), newCaret.x(), newCaret.y());
+        check(ed->toPlainText() == QStringLiteral("Margins scuffed") &&
+                  std::fabs(typedOrigin.x() - 48.0) < 0.01 && std::fabs(typedOrigin.y() - 48.0) < 0.01,
+              "Typing after File > New lands at the 0.5 in margin origin (48, 48)", passed, failed);
+
+        // Offscreen visual proof: ruler, crop marks and typed text after File > New.
+        {
+            ed->document()->setModified(false);
+            QApplication::processEvents();
+            const QImage shot = mw.grab().toImage();
+            const bool saved = shot.save(QStringLiteral("/tmp/katsuji-newdoc-check.png"));
+            check(saved && shot.width() > 400 && shot.height() > 300,
+                  "Offscreen screenshot of the post-New window saved to /tmp/katsuji-newdoc-check.png", passed, failed);
+        }
+
+        // File > New a second time, straight after typing.
+        ed->document()->setModified(false);
+        if (newAct) newAct->trigger();
+        check(marginsOk(ed, 48.0, 48.0, 48.0, 48.0) && caretOrigin(ed) == QPoint(48, 48),
+              "Second File > New also keeps 0.5 in margins and caret at (48, 48)", passed, failed);
+
+        // Custom page setup carries over to File > New, and ruler/caret follow it.
+        {
+            PageLayoutConfig custom;
+            custom.marginLeftIn = 1.0;
+            custom.marginRightIn = 1.25;
+            custom.marginTopIn = 0.75;
+            custom.marginBottomIn = 0.6;
+            mw.documentView()->setPageLayoutConfig(custom);
+            QApplication::processEvents();
+            check(marginsOk(ed, 96.0, 120.0, 72.0, 57.6) && caretOrigin(ed) == QPoint(96, 72),
+                  "Page Setup on an empty document immediately moves the caret to the new margins", passed, failed);
+            ed->insertPlainText(QStringLiteral("custom"));
+            ed->document()->setModified(false);
+            if (newAct) newAct->trigger();
+            check(marginsOk(ed, 96.0, 120.0, 72.0, 57.6) && caretOrigin(ed) == QPoint(96, 72) &&
+                      std::fabs(mw.documentView()->pageLayoutConfig().marginLeftIn * 96.0 - 96.0) < 0.01,
+                  "File > New keeps the current Page Setup margins, caret and ruler aligned", passed, failed);
+            mw.documentView()->setPageLayoutConfig(PageLayoutConfig{});
+            QApplication::processEvents();
+            check(marginsOk(ed, 48.0, 48.0, 48.0, 48.0) && caretOrigin(ed) == QPoint(48, 48),
+                  "Page Setup back to default restores 0.5 in margins and caret at (48, 48)", passed, failed);
+        }
+
+        // File > Open for every supported format.
+        for (const char* ext : {".katsuji", ".html", ".md", ".docx", ".odt"}) {
+            const QString p = QDir(docsDir).filePath(QStringLiteral("open-test") + QLatin1String(ext));
+            ed->insertPlainText(QStringLiteral("Open path text"));
+            const bool savedOk = saveDocument(p, ed->document(), mw.documentView()->pageLayoutConfig(), styles, &err);
+            ed->document()->setModified(false);
+            if (newAct) newAct->trigger();
+            const bool opened = mw.openFilePath(p);
+            char label[160];
+            std::snprintf(label, sizeof(label), "Open %s keeps 0.5 in margins and text origin at (48, 48)", ext);
+            const QPointF o = blockOrigin(ed);
+            check(savedOk && opened && marginsOk(ed, 48.0, 48.0, 48.0, 48.0) &&
+                      std::fabs(o.x() - 48.0) < 0.01 && std::fabs(o.y() - 48.0) < 0.01,
+                  label, passed, failed);
+        }
+
+        // Crash-recovery snapshot load (same loadDocument path the restore prompt uses).
+        {
+            AutosaveManager am(docsDir);
+            ed->insertPlainText(QStringLiteral("unsaved draft"));
+            QString statusMsg;
+            const bool snap = am.performSave(QString(), ed->document(), mw.documentView()->pageLayoutConfig(),
+                                             styles, &statusMsg, &err) && am.hasRecoverySnapshot();
+            ed->document()->setModified(false);
+            if (newAct) newAct->trigger();
+            const bool loaded = snap && loadDocument(am.recoveryFilePath(), ed->document(), styles, &err);
+            ed->restorePageGeometry();
+            const QPointF o = blockOrigin(ed);
+            check(loaded && ed->toPlainText().contains(QStringLiteral("unsaved draft")) &&
+                      marginsOk(ed, 48.0, 48.0, 48.0, 48.0) &&
+                      std::fabs(o.x() - 48.0) < 0.01 && std::fabs(o.y() - 48.0) < 0.01,
+                  "Crash-recovery snapshot restore keeps 0.5 in margins and text origin at (48, 48)", passed, failed);
+            am.clearRecoverySnapshot();
+        }
+
+        // Safety net: raw content replacement that bypasses MainWindow still keeps margins.
+        ed->clear();
+        const bool rawClear = marginsOk(ed, 48.0, 48.0, 48.0, 48.0);
+        ed->document()->setHtml(QStringLiteral("<p>html</p>"));
+        const bool rawHtml = marginsOk(ed, 48.0, 48.0, 48.0, 48.0);
+        ed->setMarkdown(QStringLiteral("# md"));
+        const bool rawMd = marginsOk(ed, 48.0, 48.0, 48.0, 48.0);
+        check(rawClear && rawHtml && rawMd,
+              "Raw clear()/setHtml()/setMarkdown() cannot drop the page margins", passed, failed);
+        mw.close();
     }
 
     std::printf("=== Result: %d passed, %d failed (odt=%lld B, docx=%lld B, md=%lld B, pdf=%lld B) ===\n",

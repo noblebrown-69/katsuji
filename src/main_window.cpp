@@ -452,9 +452,11 @@ void MainWindow::syncFormatControlsFromCursor() {
 bool MainWindow::openFilePath(const QString& filePath) {
     QString err;
     if (!loadDocument(filePath, docView_->editor()->document(), styleManager_, &err)) {
+        docView_->editor()->restorePageGeometry();
         QMessageBox::warning(this, QStringLiteral("Open Failed"), err);
         return false;
     }
+    docView_->editor()->restorePageGeometry();
     currentFilePath_ = filePath;
     docView_->editor()->document()->setModified(false);
     refreshOutline();
@@ -466,6 +468,7 @@ bool MainWindow::openFilePath(const QString& filePath) {
 void MainWindow::actionNew() {
     if (!maybeSave()) return;
     docView_->editor()->clear();
+    docView_->editor()->restorePageGeometry();
     currentFilePath_.clear();
     resetEmptyDocumentStyle();
     syncFormatControlsFromCursor();
@@ -616,6 +619,7 @@ void MainWindow::checkCrashRecovery() {
         QString err;
         if (loadDocument(autosaveManager_->recoveryFilePath(),
                          docView_->editor()->document(), styleManager_, &err)) {
+            docView_->editor()->restorePageGeometry();
             docView_->editor()->document()->setModified(true);
             refreshOutline();
             syncFormatControlsFromCursor();

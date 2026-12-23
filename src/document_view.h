@@ -29,6 +29,10 @@ public:
 
     void setPageLayoutConfig(const PageLayoutConfig& cfg);
     const PageLayoutConfig& pageLayoutConfig() const { return layout_; }
+    // Re-stamps the page margins (root frame), document margin, and tab behaviour from
+    // the current PageLayoutConfig. QTextDocument::clear()/setHtml()/setMarkdown() reset
+    // the root frame format, so every document reset/load path must call this afterwards.
+    void restorePageGeometry();
     void applyTheme(const ThemePalette& palette);
     void setShowMarginGuides(bool show);
     bool showMarginGuides() const { return showMarginGuides_; }
