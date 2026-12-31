@@ -24,6 +24,7 @@ public:
 
     // Checklist actions
     void toggleChecklist();
+    void toggleList(bool ordered);
     void toggleCurrentChecklistItem();
     void toggleChecklistBlock(int blockNumber, bool emitLedgerSignal = true);
 

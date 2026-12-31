@@ -15,6 +15,7 @@
 #include <QInputDialog>
 #include <QLabel>
 #include <QMenu>
+#include <QKeySequence>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QSettings>
@@ -356,6 +357,31 @@ void MainWindow::buildToolbars() {
         docView_->editor()->setFocus();
     });
 
+    tb->addSeparator();
+    auto* bulletAct = tb->addAction(QStringLiteral("•≡"));
+    bulletAct->setToolTip(QStringLiteral("Bulleted List (Ctrl+Shift+8)"));
+    connect(bulletAct, &QAction::triggered, this, [this]() {
+        docView_->editor()->toggleList(false);
+        docView_->editor()->setFocus();
+    });
+    auto* numberAct = tb->addAction(QStringLiteral("1.≡"));
+    numberAct->setToolTip(QStringLiteral("Numbered List (Ctrl+Shift+7)"));
+    connect(numberAct, &QAction::triggered, this, [this]() {
+        docView_->editor()->toggleList(true);
+        docView_->editor()->setFocus();
+    });
+
+    QMenu* formatMenu = menuBar()->addMenu(QStringLiteral("F&ormat"));
+    QAction* bulletMenu = formatMenu->addAction(QStringLiteral("Bulleted List"));
+    bulletMenu->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+8")));
+    connect(bulletMenu, &QAction::triggered, bulletAct, &QAction::trigger);
+    QAction* numberMenu = formatMenu->addAction(QStringLiteral("Numbered List"));
+    numberMenu->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+7")));
+    connect(numberMenu, &QAction::triggered, numberAct, &QAction::trigger);
+    formatMenu->addSeparator();
+    QAction* checkMenu = formatMenu->addAction(QStringLiteral("Checklist"));
+    checkMenu->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+C")));
+    connect(checkMenu, &QAction::triggered, checklistAct, &QAction::trigger);
 }
 
 void MainWindow::applyTheme(ThemeId id) {

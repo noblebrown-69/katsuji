@@ -589,4 +589,45 @@ void KatsujiEditorWidget::insertFromMimeData(const QMimeData* source) {
     QTextEdit::insertFromMimeData(source);
 }
 
+void KatsujiEditorWidget::toggleList(bool ordered) {
+    QTextCursor cur = textCursor();
+    cur.beginEditBlock();
+    const int first = document()->findBlock(cur.selectionStart()).blockNumber();
+    const int last = document()->findBlock(cur.selectionEnd()).blockNumber();
+    const QTextListFormat::Style want = ordered ? QTextListFormat::ListDecimal : QTextListFormat::ListDisc;
+
+    bool allSame = true;
+    for (int i = first; i <= last; ++i) {
+        QTextList* l = document()->findBlockByNumber(i).textList();
+        if (!l || l->format().style() != want) { allSame = false; break; }
+    }
+    for (int i = first; i <= last; ++i) {
+        QTextBlock b = document()->findBlockByNumber(i);
+        if (isChecklistBlock(b)) {
+            QTextCursor bc(b);
+            bc.setBlockFormat(clearChecklistBlockFormat(b.blockFormat())); applyChecklistDoneVisuals(bc, false, checklistTextColor_, checklistPageBg_);
+        }
+    }
+    if (allSame) {
+        for (int i = first; i <= last; ++i) {
+            QTextBlock b = document()->findBlockByNumber(i);
+            if (QTextList* l = b.textList()) l->remove(b);
+            QTextBlockFormat bf = b.blockFormat();
+            bf.setIndent(0);
+            QTextCursor bc(b);
+            bc.setBlockFormat(bf);
+        }
+    } else {
+        QTextCursor lc(document()->findBlockByNumber(first));
+        lc.setPosition(document()->findBlockByNumber(last).position() + document()->findBlockByNumber(last).length() - 1,
+                       QTextCursor::KeepAnchor);
+        QTextListFormat lf;
+        lf.setStyle(want);
+        lf.setIndent(1);
+        lc.createList(lf);
+    }
+    cur.endEditBlock();
+    viewport()->update();
+}
+
 } // namespace katsuji

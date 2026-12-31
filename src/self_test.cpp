@@ -782,6 +782,28 @@ int runSelfTest() {
         }
 
         {
+            KatsujiEditorWidget lw;
+            lw.setSemanticHtml(QStringLiteral("<p>Milk</p><p>Eggs</p>"));
+            QTextCursor lc = lw.textCursor();
+            lc.setPosition(lw.document()->findBlockByNumber(0).position());
+            lc.setPosition(lw.document()->findBlockByNumber(1).position() + 1, QTextCursor::KeepAnchor);
+            lw.setTextCursor(lc);
+            lw.toggleList(false);
+            const QString bullets = toSemanticHtml(lw.document());
+            lw.toggleList(true);
+            const QString numbers = toSemanticHtml(lw.document());
+            lw.toggleList(true);
+            const QString plain = toSemanticHtml(lw.document());
+            lw.undo();
+            const QString undone = toSemanticHtml(lw.document());
+            check(bullets.contains(QStringLiteral("<ul><li>Milk</li><li>Eggs</li></ul>")) &&
+                      numbers.contains(QStringLiteral("<ol><li>Milk</li><li>Eggs</li></ol>")) &&
+                      !plain.contains(QStringLiteral("<li>")) && plain.contains(QStringLiteral("Milk")) &&
+                      undone == numbers,
+                  "Bulleted/Numbered list toggles serialize as <ul>/<ol>, toggle off, and undo restores", passed, failed);
+        }
+
+        {
             // Selecting list items and releasing the mouse builds clipboard HTML; copying a list
             // block format across documents used to crash.
             KatsujiEditorWidget sw;
