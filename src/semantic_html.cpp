@@ -588,7 +588,7 @@ void stripTrailingLineBreak(QVector<InlineRun>& runs) {
         // Strip trailing whitespace only if a U+2028 precedes it, or strip trailing U+2028 directly
         int end = last.text.size();
         int k = end;
-        while (k > 0 && last.text[k - 1].isSpace() && last.text[k - 1] != QChar(0x2028)) --k;
+        while (k > 0 && (last.text[k - 1] == QLatin1Char(' ') || last.text[k - 1] == QLatin1Char('\t') || last.text[k - 1] == QLatin1Char('\n') || last.text[k - 1] == QLatin1Char('\r'))) --k;
         if (k > 0 && last.text[k - 1] == QChar(0x2028)) {
             last.text.truncate(k - 1);
             if (last.text.isEmpty()) runs.pop_back();

@@ -637,6 +637,15 @@ int runSelfTest() {
                   "Paste from Markdown checklist converts to canonical nested checklist", passed, failed);
         }
 
+
+        {
+            QTextDocument nb;
+            loadSemanticHtml(&nb, QStringLiteral("<p>Title<br>&nbsp;</p>"));
+            const QString nbOut = toSemanticHtml(&nb);
+            check(nbOut.contains(QStringLiteral("<br>")) && nbOut.contains(QChar(0x00A0)),
+                  "stripTrailingLineBreak preserves intentional <br>&nbsp;", passed, failed);
+        }
+
     std::printf("=== Result: %d passed, %d failed (odt=%lld B, docx=%lld B, md=%lld B, pdf=%lld B) ===\n",
                 passed, failed,
                 static_cast<long long>(QFileInfo(odtPath).size()),
