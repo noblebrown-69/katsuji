@@ -962,6 +962,12 @@ void extractBlocks(const NodePtr& container, QVector<SemBlock>& out, bool isRoot
             continue;
         }
         if (tag == QLatin1String("table")) {
+            // Katsuji has no table-caption model; keep the caption's text as a block before the table.
+            for (const auto& part : c->children) {
+                if (part->type == DomNode::Element && part->tag == QLatin1String("caption")) {
+                    extractBlocks(part, out, false);
+                }
+            }
             SemBlock tb = extractTable(c);
             if (!tb.rows.isEmpty()) out.push_back(std::move(tb));
             continue;

@@ -862,6 +862,18 @@ int runSelfTest() {
         }
 
         {
+            QTextDocument cd;
+            loadSemanticHtml(&cd, QStringLiteral("<table><caption>Caption <b>text</b></caption><tr><td>A</td><td>B</td></tr></table>"));
+            const QString co1 = toSemanticHtml(&cd);
+            QTextDocument cd2;
+            loadSemanticHtml(&cd2, co1);
+            check(cd.toPlainText().contains(QStringLiteral("Caption text")) &&
+                      cd.toPlainText().indexOf(QStringLiteral("Caption text")) < cd.toPlainText().indexOf(QStringLiteral("A")) &&
+                      co1.contains(QStringLiteral("<table")) && toSemanticHtml(&cd2) == co1,
+                  "HTML table caption is kept as text before the table", passed, failed);
+        }
+
+        {
             // Selecting list items and releasing the mouse builds clipboard HTML; copying a list
             // block format across documents used to crash.
             KatsujiEditorWidget sw;
