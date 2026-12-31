@@ -1,6 +1,7 @@
 #pragma once
 
 #include "font_picker.h"
+#include "katsuji_editor_widget.h"
 #include "page_layout.h"
 #include "ruler_widget.h"
 #include "spell_checker.h"
@@ -22,7 +23,7 @@ struct DocumentStats {
 };
 
 // Paginated ink-on-paper text editor sheet.
-class PageTextEdit : public QTextEdit {
+class PageTextEdit : public KatsujiEditorWidget {
     Q_OBJECT
 public:
     explicit PageTextEdit(QWidget* parent = nullptr);

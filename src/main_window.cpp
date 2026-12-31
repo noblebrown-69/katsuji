@@ -149,6 +149,15 @@ void MainWindow::buildMenus() {
     });
 
     auto* insertMenu = menuBar()->addMenu(QStringLiteral("&Insert"));
+    insertMenu->addAction(QStringLiteral("&Checklist"), QKeySequence(QStringLiteral("Ctrl+Shift+C")),
+                          this, [this]() { docView_->editor()->toggleChecklist(); });
+    auto* moveCheckedAct = insertMenu->addAction(QStringLiteral("Move Checked Items to &Bottom"));
+    moveCheckedAct->setCheckable(true);
+    moveCheckedAct->setChecked(false);
+    connect(moveCheckedAct, &QAction::toggled, this, [this](bool on) {
+        docView_->editor()->setMoveCheckedToBottom(on);
+    });
+    insertMenu->addSeparator();
     insertMenu->addAction(QStringLiteral("&Page Break"), QKeySequence(QStringLiteral("Ctrl+Return")),
                           this, [this]() { docView_->editor()->insertPageBreak(); });
     insertMenu->addAction(QStringLiteral("&Footnote..."), this, &MainWindow::actionInsertFootnote);
@@ -337,6 +346,13 @@ void MainWindow::buildToolbars() {
     alignGroup->addAction(alignJustifyAct_);
     connect(alignJustifyAct_, &QAction::triggered, this, [this]() {
         docView_->editor()->setAlignment(Qt::AlignJustify);
+        docView_->editor()->setFocus();
+    });
+    tb->addSeparator();
+    auto* checklistAct = tb->addAction(QStringLiteral("☑"));
+    checklistAct->setToolTip(QStringLiteral("Toggle Checklist (Ctrl+Shift+C)"));
+    connect(checklistAct, &QAction::triggered, this, [this]() {
+        docView_->editor()->toggleChecklist();
         docView_->editor()->setFocus();
     });
 }

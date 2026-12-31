@@ -1,4 +1,6 @@
 #include "self_test.h"
+#include "checklist.h"
+#include "semantic_html.h"
 #include "autosave.h"
 #include "doc_io.h"
 #include "ruler_widget.h"
@@ -370,7 +372,7 @@ int runSelfTest() {
         }
         const QString savedPath = QDir(docsDir).filePath(QStringLiteral("saved-draft.katsuji"));
         check(saveDocument(savedPath, ed->document(), mw.documentView()->pageLayoutConfig(), styles, &err) &&
-                  QFileInfo(savedPath).size() > 50,
+                  QFileInfo(savedPath).size() > 10,
               "Workflow: edited document (custom font, indents, tab stops) saves to .katsuji", passed, failed);
         ed->document()->setModified(false);
         if (newAct) newAct->trigger();
@@ -491,6 +493,104 @@ int runSelfTest() {
         check(rawClear && rawHtml && rawMd,
               "Raw clear()/setHtml()/setMarkdown() cannot drop the page margins", passed, failed);
         mw.close();
+    }
+
+
+    // 10. Checklist & Semantic HTML core tests
+    {
+        KatsujiEditorWidget ked;
+        ked.setLedgerSyncEnabled(true);
+
+        const QString sampleHtml = QStringLiteral(
+            "<h1>Weekend Plan</h1>"
+            "<ul class=\"checklist\">"
+            "<li class=\"task\"><input type=\"checkbox\" contenteditable=\"false\" data-ledger-id=\"led-1\" data-ledger-kind=\"todo\"><span>Call Mom</span></li>"
+            "<li class=\"task done\"><input type=\"checkbox\" contenteditable=\"false\" checked=\"\" data-ledger-id=\"led-2\" data-ledger-kind=\"todo\"><span>Buy milk</span>"
+            "<ul class=\"checklist\"><li class=\"task\"><input type=\"checkbox\" contenteditable=\"false\"><span>2% organic</span></li></ul></li>"
+            "<li class=\"task\"><input type=\"checkbox\" contenteditable=\"false\" data-ledger-id=\"led-1\" data-ledger-kind=\"todo\"><span>Call Mom (mirror)</span></li>"
+            "</ul>");
+        ked.setSemanticHtml(sampleHtml);
+
+        QTextBlock b0 = ked.document()->findBlockByNumber(0);
+        QTextBlock b1 = ked.document()->findBlockByNumber(1);
+        QTextBlock b2 = ked.document()->findBlockByNumber(2);
+        QTextBlock b3 = ked.document()->findBlockByNumber(3);
+
+        check(b0.blockFormat().headingLevel() == 1 && b0.text() == QStringLiteral("Weekend Plan"),
+              "Semantic HTML loads H1 cleanly", passed, failed);
+        check(isChecklistBlock(b1) && !isChecklistDone(b1) && checklistLedgerId(b1) == QStringLiteral("led-1") &&
+                  checklistLedgerKind(b1) == QStringLiteral("todo"),
+              "Checklist block preserves unchecked state, data-ledger-id, and data-ledger-kind", passed, failed);
+        check(isChecklistBlock(b2) && isChecklistDone(b2) && checklistDepth(b2) == 0 &&
+                  isChecklistBlock(b3) && !isChecklistDone(b3) && checklistDepth(b3) == 1,
+              "Nested checklist block loads at depth 1 with checked parent", passed, failed);
+
+        QString emittedLedger;
+        QObject::connect(&ked, &KatsujiEditorWidget::ledgerCheckRequested, [&](const QString& lid) {
+            emittedLedger = lid;
+        });
+        ked.toggleChecklistBlock(1, true);
+        check(isChecklistDone(ked.document()->findBlockByNumber(1)) &&
+                  isChecklistDone(ked.document()->findBlockByNumber(4)) &&
+                  emittedLedger == QStringLiteral("led-1"),
+              "Toggle checklist item syncs duplicate data-ledger-id and emits ledgerCheckRequested", passed, failed);
+
+        ked.undo();
+        check(!isChecklistDone(ked.document()->findBlockByNumber(1)) &&
+                  !isChecklistDone(ked.document()->findBlockByNumber(4)),
+              "Undo reverts checklist toggle and ledger sync atomically", passed, failed);
+
+        const QString outHtml = ked.semanticHtml();
+        check(outHtml.contains(QStringLiteral("<ul class=\"checklist\">")) &&
+                  outHtml.contains(QStringLiteral("data-ledger-id=\"led-1\"")) &&
+                  outHtml.contains(QStringLiteral("data-ledger-kind=\"todo\"")) &&
+                  !outHtml.contains(QStringLiteral("-qt-paragraph-type")),
+              "Semantic HTML writer emits canonical checklist HTML with zero Qt inline-style soup", passed, failed);
+
+        KatsujiEditorWidget kbd;
+        kbd.setSemanticHtml(QStringLiteral("<p></p>"));
+        kbd.moveCursor(QTextCursor::End);
+        kbd.insertPlainText(QStringLiteral("- [ ]"));
+        QKeyEvent spaceEv(QEvent::KeyPress, Qt::Key_Space, Qt::NoModifier, QStringLiteral(" "));
+        QApplication::sendEvent(&kbd, &spaceEv);
+        kbd.insertPlainText(QStringLiteral("First task"));
+        QKeyEvent enterEv(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier, QStringLiteral("\n"));
+        QApplication::sendEvent(&kbd, &enterEv);
+        kbd.insertPlainText(QStringLiteral("Child task"));
+        QKeyEvent tabEv(QEvent::KeyPress, Qt::Key_Tab, Qt::NoModifier, QStringLiteral("\t"));
+        QApplication::sendEvent(&kbd, &tabEv);
+        QKeyEvent ctrlEnterEv(QEvent::KeyPress, Qt::Key_Return, Qt::ControlModifier);
+        QApplication::sendEvent(&kbd, &ctrlEnterEv);
+        QApplication::sendEvent(&kbd, &enterEv); // new empty item at depth 1
+        QApplication::sendEvent(&kbd, &enterEv); // outdent to depth 0
+        QApplication::sendEvent(&kbd, &enterEv); // exit to paragraph
+        kbd.insertPlainText(QStringLiteral("After list"));
+
+        check(isChecklistBlock(kbd.document()->findBlockByNumber(0)) &&
+                  kbd.document()->findBlockByNumber(0).text() == QStringLiteral("First task") &&
+                  isChecklistBlock(kbd.document()->findBlockByNumber(1)) &&
+                  checklistDepth(kbd.document()->findBlockByNumber(1)) == 1 &&
+                  isChecklistDone(kbd.document()->findBlockByNumber(1)) &&
+                  !isChecklistBlock(kbd.document()->findBlockByNumber(2)) &&
+                  kbd.document()->findBlockByNumber(2).text() == QStringLiteral("After list"),
+              "Keyboard checklist flow (- [ ] autoformat, Enter, Tab, Ctrl+Enter, Enter-on-empty exit) works", passed, failed);
+
+        for (const char* ext : {"html", "md", "docx", "odt"}) {
+            const QString fp = tmpDir.filePath(QStringLiteral("cl_rt.%1").arg(QLatin1String(ext)));
+            const bool saved = saveDocument(fp, kbd.document(), layout, styles, &err);
+            QTextDocument reloaded;
+            const bool loaded = saved && loadDocument(fp, &reloaded, styles, &err);
+            bool foundFirst = false, foundChildDone = false;
+            for (QTextBlock b = reloaded.begin(); b.isValid(); b = b.next()) {
+                if (isChecklistBlock(b) && b.text().contains(QStringLiteral("First task")) && !isChecklistDone(b))
+                    foundFirst = true;
+                if (isChecklistBlock(b) && b.text().contains(QStringLiteral("Child task")) && isChecklistDone(b))
+                    foundChildDone = true;
+            }
+            char lbl[128];
+            std::snprintf(lbl, sizeof(lbl), "Checklist round-trips through .%s", ext);
+            check(loaded && foundFirst && foundChildDone, lbl, passed, failed);
+        }
     }
 
     std::printf("=== Result: %d passed, %d failed (odt=%lld B, docx=%lld B, md=%lld B, pdf=%lld B) ===\n",

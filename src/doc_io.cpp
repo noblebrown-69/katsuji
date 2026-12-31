@@ -1,4 +1,6 @@
 #include "doc_io.h"
+#include "checklist.h"
+#include "semantic_html.h"
 #include "zip_min.h"
 
 #include <QAbstractTextDocumentLayout>
@@ -13,6 +15,7 @@
 #include <QTextDocument>
 #include <QTextDocumentWriter>
 #include <QTextFragment>
+#include <QTextList>
 #include <QTextList>
 #include <QTextTable>
 #include <QXmlStreamReader>
@@ -76,7 +79,8 @@ void writeDocxParagraph(QXmlStreamWriter& w, const QTextBlock& block) {
 
     const QTextBlockFormat bf = block.blockFormat();
     const int hLevel = bf.headingLevel();
-    const bool isList = (block.textList() != nullptr);
+    const bool isChecklist = isChecklistBlock(block);
+    const bool isList = (block.textList() != nullptr) || isChecklist;
     const bool pageBreakBefore = (bf.pageBreakPolicy() & QTextFormat::PageBreak_AlwaysBefore) != 0;
 
     if (hLevel >= 1 && hLevel <= 3) {
@@ -91,8 +95,19 @@ void writeDocxParagraph(QXmlStreamWriter& w, const QTextBlock& block) {
             w.writeEmptyElement(QStringLiteral("w:pStyle"));
             w.writeAttribute(QStringLiteral("w:val"), QStringLiteral("ListParagraph"));
         }
+        if (isChecklist && checklistDepth(block) > 0) {
+            w.writeEmptyElement(QStringLiteral("w:ind"));
+            w.writeAttribute(QStringLiteral("w:left"), QString::number(checklistDepth(block) * 360));
+        }
         if (pageBreakBefore) w.writeEmptyElement(QStringLiteral("w:pageBreakBefore"));
         w.writeEndElement();
+    }
+
+    if (isChecklist) {
+        QTextCharFormat boxCf = block.charFormat();
+        boxCf.setFontStrikeOut(false);
+        const QString glyph = isChecklistDone(block) ? QStringLiteral("☑ ") : QStringLiteral("☐ ");
+        writeDocxRun(w, glyph, boxCf);
     }
 
     for (auto it = block.begin(); !it.atEnd(); ++it) {
@@ -360,6 +375,91 @@ bool loadOdt(const QString& filePath, QTextDocument* doc, const StyleManager& st
     return !xr.hasError();
 }
 
+
+void convertGlyphChecklistBlocks(QTextDocument* doc) {
+    if (!doc) return;
+    for (QTextBlock b = doc->begin(); b.isValid(); b = b.next()) {
+        if (isChecklistBlock(b)) continue;
+        const QString t = b.text();
+        int i = 0;
+        while (i < t.size() && t[i] == QLatin1Char(' ')) ++i;
+        if (i < t.size() && (t[i] == QChar(0x2610) || t[i] == QChar(0x2611) || t[i] == QChar(0x2612))) {
+            const bool done = (t[i] != QChar(0x2610));
+            int removeLen = i + 1;
+            if (removeLen < t.size() && t[removeLen] == QLatin1Char(' ')) ++removeLen;
+            const int depth = qBound(0, i / 2, 6);
+            QTextCursor c(b);
+            c.movePosition(QTextCursor::StartOfBlock);
+            c.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor, removeLen);
+            c.removeSelectedText();
+            c.setBlockFormat(makeChecklistBlockFormat(b.blockFormat(), done, depth));
+            if (done) applyChecklistDoneVisuals(c, true, QColor(QStringLiteral("#1e1d1a")), QColor(QStringLiteral("#ffffff")));
+        }
+    }
+}
+
+void convertQtMarkerChecklists(QTextDocument* doc) {
+    if (!doc) return;
+    for (QTextBlock b = doc->begin(); b.isValid(); b = b.next()) {
+        const auto marker = b.blockFormat().marker();
+        if (marker == QTextBlockFormat::MarkerType::Unchecked ||
+            marker == QTextBlockFormat::MarkerType::Checked) {
+            const bool done = (marker == QTextBlockFormat::MarkerType::Checked);
+            int depth = 0;
+            if (QTextList* list = b.textList()) {
+                depth = qMax(0, list->format().indent() - 1);
+                list->remove(b);
+            }
+            QTextBlockFormat bf = b.blockFormat();
+            bf.setMarker(QTextBlockFormat::MarkerType::NoMarker);
+            QTextCursor c(b);
+            c.setBlockFormat(makeChecklistBlockFormat(bf, done, depth));
+            if (done) applyChecklistDoneVisuals(c, true, QColor(QStringLiteral("#1e1d1a")), QColor(QStringLiteral("#ffffff")));
+        }
+    }
+}
+
+QString documentToMarkdownWithChecklists(const QTextDocument* doc) {
+    bool hasChecklist = false;
+    for (QTextBlock b = doc->begin(); b.isValid(); b = b.next()) {
+        if (isChecklistBlock(b)) { hasChecklist = true; break; }
+    }
+    if (!hasChecklist) return doc->toMarkdown();
+
+    std::unique_ptr<QTextDocument> clone(doc->clone());
+    for (QTextBlock b = clone->begin(); b.isValid(); b = b.next()) {
+        if (!isChecklistBlock(b)) continue;
+        const bool done = isChecklistDone(b);
+        const int depth = checklistDepth(b);
+        QTextCursor c(b);
+        QTextBlockFormat bf = clearChecklistBlockFormat(b.blockFormat());
+        bf.setMarker(done ? QTextBlockFormat::MarkerType::Checked : QTextBlockFormat::MarkerType::Unchecked);
+        c.setBlockFormat(bf);
+        QTextListFormat lf;
+        lf.setStyle(QTextListFormat::ListDisc);
+        lf.setIndent(depth + 1);
+        c.createList(lf);
+    }
+    return clone->toMarkdown(QTextDocument::MarkdownDialectGitHub);
+}
+
+std::unique_ptr<QTextDocument> cloneWithGlyphChecklists(const QTextDocument* doc) {
+    std::unique_ptr<QTextDocument> clone(doc->clone());
+    for (QTextBlock b = clone->begin(); b.isValid(); b = b.next()) {
+        if (!isChecklistBlock(b)) continue;
+        const bool done = isChecklistDone(b);
+        const int depth = checklistDepth(b);
+        QTextCursor c(b);
+        c.movePosition(QTextCursor::StartOfBlock);
+        QTextCharFormat cf = b.charFormat();
+        cf.setFontStrikeOut(false);
+        const QString prefix = QString(depth * 2, QLatin1Char(' ')) +
+                               (done ? QStringLiteral("☑ ") : QStringLiteral("☐ "));
+        c.insertText(prefix, cf);
+    }
+    return clone;
+}
+
 } // namespace
 
 bool loadDocument(const QString& filePath,
@@ -370,10 +470,14 @@ bool loadDocument(const QString& filePath,
     const DocFormat fmt = detectFormatFromPath(filePath);
 
     if (fmt == DocFormat::Docx) {
-        return loadDocx(filePath, doc, styles, errorOut);
+        const bool ok = loadDocx(filePath, doc, styles, errorOut);
+        if (ok) convertGlyphChecklistBlocks(doc);
+        return ok;
     }
     if (fmt == DocFormat::Odt) {
-        return loadOdt(filePath, doc, styles, errorOut);
+        const bool ok = loadOdt(filePath, doc, styles, errorOut);
+        if (ok) convertGlyphChecklistBlocks(doc);
+        return ok;
     }
 
     QFile file(filePath);
@@ -384,8 +488,9 @@ bool loadDocument(const QString& filePath,
     const QString text = QString::fromUtf8(file.readAll());
     if (fmt == DocFormat::Markdown) {
         doc->setMarkdown(text);
+        convertQtMarkerChecklists(doc);
     } else {
-        doc->setHtml(text);
+        loadSemanticHtml(doc, text);
     }
     return true;
 }
@@ -405,8 +510,9 @@ bool saveDocument(const QString& filePath,
         return saveDocx(filePath, doc, errorOut);
     }
     if (fmt == DocFormat::Odt) {
+        auto odtDoc = cloneWithGlyphChecklists(doc);
         QTextDocumentWriter writer(filePath, QByteArrayLiteral("ODF"));
-        if (!writer.write(doc)) {
+        if (!writer.write(odtDoc.get())) {
             if (errorOut) *errorOut = QStringLiteral("Failed to write ODT file.");
             return false;
         }
@@ -419,8 +525,8 @@ bool saveDocument(const QString& filePath,
         return false;
     }
     const QByteArray payload = (fmt == DocFormat::Markdown)
-        ? doc->toMarkdown().toUtf8()
-        : doc->toHtml().toUtf8();
+        ? documentToMarkdownWithChecklists(doc).toUtf8()
+        : toSemanticHtml(doc).toUtf8();
     if (file.write(payload) != payload.size()) {
         if (errorOut) *errorOut = file.errorString();
         return false;
@@ -494,6 +600,10 @@ bool exportPdf(const QString& filePath,
         QAbstractTextDocumentLayout::PaintContext ctx;
         ctx.clip = clip;
         clone->documentLayout()->draw(&painter, ctx);
+        paintChecklistBoxes(painter, clone.get(), clip.toAlignedRect(), QPointF(0.0, 0.0),
+                            QColor(QStringLiteral("#1e1d1a")),
+                            QColor(QStringLiteral("#2a6f97")),
+                            QColor(QStringLiteral("#ffffff")));
         painter.restore();
 
         // Paint running header & footer inside the physical margin band

@@ -26,7 +26,7 @@
 
 namespace katsuji {
 
-PageTextEdit::PageTextEdit(QWidget* parent) : QTextEdit(parent) {
+PageTextEdit::PageTextEdit(QWidget* parent) : KatsujiEditorWidget(parent) {
     setFrameShape(QFrame::NoFrame);
     setAcceptRichText(true);
     setUndoRedoEnabled(true);
@@ -179,6 +179,7 @@ void PageTextEdit::refreshSpellcheck() {
 
 void PageTextEdit::applyTheme(const ThemePalette& palette) {
     palette_ = palette;
+    setChecklistColors(palette.pageText, palette.accent, palette.pageBg);
     setStyleSheet(QStringLiteral(
         "QTextEdit { background-color: %1; color: %2; selection-background-color: %3; selection-color: #161616; }")
                       .arg(palette.pageBg.name(), palette.pageText.name(), palette.accent.name()));
@@ -373,7 +374,7 @@ void PageTextEdit::contextMenuEvent(QContextMenuEvent* event) {
 }
 
 void PageTextEdit::paintEvent(QPaintEvent* event) {
-    QTextEdit::paintEvent(event);
+    KatsujiEditorWidget::paintEvent(event);
 
     const QSizeF pagePx = layout_.pageSizePixels(96.0);
     const double pageH = pagePx.height();
