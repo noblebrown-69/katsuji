@@ -117,6 +117,14 @@ QString themeStyleSheet(const ThemePalette& p) {
             border-radius: 4px;
             padding: 3px 6px;
         }
+        QComboBox QAbstractItemView {
+            background-color: %2;
+            color: %3;
+            border: 1px solid %6;
+            selection-background-color: %5;
+            selection-color: #161616;
+            outline: none;
+        }
         QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QLineEdit:focus {
             border-color: %5;
         }

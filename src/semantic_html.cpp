@@ -1,4 +1,5 @@
 #include "semantic_html.h"
+#include <QTextDocumentFragment>
 #include "checklist.h"
 
 #include <QFont>
@@ -905,7 +906,8 @@ bool isBlockElement(const NodePtr& n) {
            t == QLatin1String("h5") || t == QLatin1String("h6") || t == QLatin1String("ul") ||
            t == QLatin1String("ol") || t == QLatin1String("table") || t == QLatin1String("blockquote") ||
            t == QLatin1String("pre") || t == QLatin1String("hr") || t == QLatin1String("section") ||
-           t == QLatin1String("article") || t == QLatin1String("header") || t == QLatin1String("footer");
+           t == QLatin1String("article") || t == QLatin1String("header") || t == QLatin1String("footer") ||
+           t == QLatin1String("main") || t == QLatin1String("nav");
 }
 
 void extractBlocks(const NodePtr& container, QVector<SemBlock>& out, bool isRootLevel) {
@@ -1610,28 +1612,22 @@ QString selectionToSemanticHtml(const QTextCursor& cursor) {
     if (!cursor.hasSelection()) return QString();
     QTextDocument temp;
     QTextCursor tc(&temp);
-    // Copy selected blocks preserving checklist properties
-    const QTextDocument* src = cursor.document();
-    const int startPos = cursor.selectionStart();
-    const int endPos = cursor.selectionEnd();
-    QTextBlock b = src->findBlock(startPos);
-    bool first = true;
-    while (b.isValid() && b.position() <= endPos) {
-        if (!first) tc.insertBlock();
-        first = false;
-        tc.setBlockFormat(b.blockFormat());
-        tc.setBlockCharFormat(b.charFormat());
-        for (auto it = b.begin(); !it.atEnd(); ++it) {
-            const QTextFragment frag = it.fragment();
-            if (!frag.isValid()) continue;
-            const int fStart = frag.position();
-            const int fEnd = fStart + frag.length();
-            if (fEnd <= startPos || fStart >= endPos) continue;
-            const int s = qMax(fStart, startPos) - fStart;
-            const int e = qMin(fEnd, endPos) - fStart;
-            tc.insertText(frag.text().mid(s, e - s), frag.charFormat());
+    // Copy through a document fragment: it carries lists and custom block properties
+    // (checklists, ledger ids) and maps list objects into the new document. Copying a
+    // list block's QTextBlockFormat directly crashes, because its list object index
+    // points into the source document.
+    tc.insertFragment(QTextDocumentFragment(cursor));
+    // Drop the empty block insertFragment leaves after a selection that ends at a block boundary.
+    if (cursor.selectionEnd() > cursor.selectionStart()) {
+        QTextBlock last = temp.lastBlock();
+        if (last.blockNumber() > 0 && last.text().isEmpty() && !last.textList() &&
+            cursor.document()->findBlock(cursor.selectionEnd()).position() == cursor.selectionEnd()) {
+            // keep the previous block's content; remove only the trailing empty block
+            QTextCursor d2(&temp);
+            d2.setPosition(last.position() - 1);
+            d2.movePosition(QTextCursor::End, QTextCursor::KeepAnchor);
+            d2.removeSelectedText();
         }
-        b = b.next();
     }
     return toSemanticHtml(&temp);
 }

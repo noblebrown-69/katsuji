@@ -14,7 +14,7 @@ constexpr int PropBlockquote = QTextFormat::UserProperty + 106; // bool
 constexpr int PropHr         = QTextFormat::UserProperty + 107; // bool
 constexpr int PropCodeBlock  = QTextFormat::UserProperty + 108; // bool
 constexpr int PropPageBreak  = QTextFormat::UserProperty + 109; // bool
-inline constexpr int PropTableHeader = QTextFormat::UserProperty + 109;
+inline constexpr int PropTableHeader = QTextFormat::UserProperty + 110;
 
 // Options for semantic HTML loading.
 struct SemanticHtmlLoadOptions {

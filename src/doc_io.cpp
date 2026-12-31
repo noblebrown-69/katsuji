@@ -4,6 +4,7 @@
 #include "zip_min.h"
 
 #include <QAbstractTextDocumentLayout>
+#include <QHash>
 #include <QFile>
 #include <QFileInfo>
 #include <QFont>
@@ -18,6 +19,7 @@
 #include <QTextList>
 #include <QTextList>
 #include <QTextTable>
+#include <QVector>
 #include <QXmlStreamReader>
 #include <QXmlStreamWriter>
 #include <cmath>
@@ -337,6 +339,76 @@ bool loadDocx(const QString& filePath, QTextDocument* doc, const StyleManager& s
 // ODT Reader (content.xml inside ZIP)
 // ---------------------------------------------------------------------------
 
+namespace {
+
+// ODT attributes are namespace-qualified (style:name, text:style-name); match by local name.
+QString odtAttr(const QXmlStreamAttributes& a, QLatin1String local) {
+    for (const QXmlStreamAttribute& at : a) {
+        if (at.name() == local) return at.value().toString();
+    }
+    return QString();
+}
+
+struct OdtTextStyle {
+    bool bold = false;
+    bool italic = false;
+    bool underline = false;
+};
+
+// Collects style:style text properties (bold / italic / underline), resolving parent styles.
+void readOdtStyles(const QByteArray& xml, QHash<QString, OdtTextStyle>& out, QHash<QString, QString>& parents) {
+    if (xml.isEmpty()) return;
+    QXmlStreamReader xr(xml);
+    QString current;
+    while (!xr.atEnd()) {
+        xr.readNext();
+        if (xr.isStartElement()) {
+            const auto name = xr.name();
+            if (name == QLatin1String("style")) {
+                current = odtAttr(xr.attributes(), QLatin1String("name"));
+                const QString parent = odtAttr(xr.attributes(), QLatin1String("parent-style-name"));
+                if (!current.isEmpty() && !parent.isEmpty()) parents.insert(current, parent);
+            } else if (name == QLatin1String("text-properties") && !current.isEmpty()) {
+                OdtTextStyle st = out.value(current);
+                const auto a = xr.attributes();
+                const QString w = odtAttr(a, QLatin1String("font-weight"));
+                if (!w.isEmpty()) st.bold = (w == QLatin1String("bold") || w.toInt() >= 600);
+                const QString i = odtAttr(a, QLatin1String("font-style"));
+                if (!i.isEmpty()) st.italic = (i == QLatin1String("italic") || i == QLatin1String("oblique"));
+                const QString u = odtAttr(a, QLatin1String("text-underline-style"));
+                if (!u.isEmpty()) st.underline = (u != QLatin1String("none"));
+                out.insert(current, st);
+            }
+        } else if (xr.isEndElement() && xr.name() == QLatin1String("style")) {
+            current.clear();
+        }
+    }
+}
+
+OdtTextStyle resolveOdtStyle(const QString& name, const QHash<QString, OdtTextStyle>& styles,
+                             const QHash<QString, QString>& parents) {
+    OdtTextStyle result;
+    QString n = name;
+    // Walk parents outermost-first so the child overrides.
+    QStringList chain;
+    for (int guard = 0; !n.isEmpty() && guard < 16; ++guard) {
+        chain.prepend(n);
+        n = parents.value(n);
+    }
+    for (const QString& c : chain) {
+        if (!styles.contains(c)) continue;
+        const OdtTextStyle st = styles.value(c);
+        // Properties not specified by a style are indistinguishable from false here; bold/italic/
+        // underline only ever turn on through ODT styles in practice, so OR is faithful enough.
+        result.bold = result.bold || st.bold;
+        result.italic = result.italic || st.italic;
+        result.underline = result.underline || st.underline;
+    }
+    return result;
+}
+
+} // namespace
+
 bool loadOdt(const QString& filePath, QTextDocument* doc, const StyleManager& styles, QString* errorOut) {
     ZipArchive zip;
     if (!zip.readFromFile(filePath, errorOut)) return false;
@@ -347,29 +419,73 @@ bool loadOdt(const QString& filePath, QTextDocument* doc, const StyleManager& st
         return false;
     }
 
+    QHash<QString, OdtTextStyle> textStyles;
+    QHash<QString, QString> styleParents;
+    readOdtStyles(zip.entry(QStringLiteral("styles.xml")), textStyles, styleParents);
+    readOdtStyles(xmlBytes, textStyles, styleParents);
+
     doc->clear();
     QTextCursor cursor(doc);
     QXmlStreamReader xr(xmlBytes);
     bool firstPara = true;
+    bool inPara = false;
+    QVector<OdtTextStyle> spanStack;
+
+    auto insertRun = [&](const QString& text) {
+        if (text.isEmpty()) return;
+        OdtTextStyle st;
+        for (const OdtTextStyle& s : spanStack) {
+            st.bold = st.bold || s.bold;
+            st.italic = st.italic || s.italic;
+            st.underline = st.underline || s.underline;
+        }
+        QTextCharFormat cf = cursor.blockCharFormat();
+        if (!spanStack.isEmpty()) {
+            cf.setFontWeight(st.bold ? QFont::Bold : QFont::Normal);
+            cf.setFontItalic(st.italic);
+            cf.setFontUnderline(st.underline);
+        }
+        cursor.insertText(text, cf);
+    };
 
     while (!xr.atEnd()) {
         xr.readNext();
         if (xr.isStartElement()) {
             const QString name = xr.name().toString();
-            if (name == QStringLiteral("h")) {
+            if (name == QStringLiteral("h") || name == QStringLiteral("p")) {
                 if (!firstPara) cursor.insertBlock();
                 firstPara = false;
-                const int lvl = xr.attributes().value(QStringLiteral("outline-level")).toInt();
-                if (lvl == 1) styles.applyStyle(cursor, StyleId::Heading1);
-                else if (lvl == 2) styles.applyStyle(cursor, StyleId::Heading2);
-                else styles.applyStyle(cursor, StyleId::Heading3);
-                cursor.insertText(xr.readElementText(QXmlStreamReader::IncludeChildElements));
-            } else if (name == QStringLiteral("p")) {
-                if (!firstPara) cursor.insertBlock();
-                firstPara = false;
-                styles.applyStyle(cursor, StyleId::Body);
-                cursor.insertText(xr.readElementText(QXmlStreamReader::IncludeChildElements));
+                inPara = true;
+                spanStack.clear();
+                if (name == QStringLiteral("h")) {
+                    const int lvl = odtAttr(xr.attributes(), QLatin1String("outline-level")).toInt();
+                    if (lvl == 1) styles.applyStyle(cursor, StyleId::Heading1);
+                    else if (lvl == 2) styles.applyStyle(cursor, StyleId::Heading2);
+                    else styles.applyStyle(cursor, StyleId::Heading3);
+                } else {
+                    styles.applyStyle(cursor, StyleId::Body);
+                }
+            } else if (inPara && name == QStringLiteral("span")) {
+                const QString sn = odtAttr(xr.attributes(), QLatin1String("style-name"));
+                spanStack.push_back(resolveOdtStyle(sn, textStyles, styleParents));
+            } else if (inPara && name == QStringLiteral("s")) {
+                const int n = qMax(1, odtAttr(xr.attributes(), QLatin1String("c")).toInt());
+                insertRun(QString(n, QLatin1Char(' ')));
+            } else if (inPara && name == QStringLiteral("tab")) {
+                insertRun(QStringLiteral("\t"));
+            } else if (inPara && name == QStringLiteral("line-break")) {
+                insertRun(QString(QChar::LineSeparator));
             }
+        } else if (xr.isEndElement()) {
+            const auto name = xr.name();
+            if (name == QLatin1String("h") || name == QLatin1String("p")) {
+                inPara = false;
+                spanStack.clear();
+            } else if (inPara && name == QLatin1String("span") && !spanStack.isEmpty()) {
+                spanStack.pop_back();
+            }
+        } else if (xr.isCharacters() && inPara) {
+            insertRun(xr.text().toString());
         }
     }
     return !xr.hasError();
@@ -594,7 +710,11 @@ bool exportPdf(const QString& filePath,
 
         const double sliceTop = (page - 1) * docPageSize.height();
         painter.translate(0.0, -sliceTop);
-        QRectF clip(0.0, sliceTop, docPageSize.width(), docPageSize.height());
+        // Checklist boxes are drawn left of their text, inside the left page margin, so the
+        // horizontal clip must span the physical page; vertically it stays one page slice.
+        const double leftPad = paintRect.left() / scale;
+        const double rightPad = (fullRect.right() - paintRect.right()) / scale;
+        QRectF clip(-leftPad, sliceTop, docPageSize.width() + leftPad + rightPad, docPageSize.height());
         painter.setClipRect(clip);
 
         QAbstractTextDocumentLayout::PaintContext ctx;

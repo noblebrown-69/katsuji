@@ -1,4 +1,5 @@
 #include "katsuji_editor_widget.h"
+#include <QTextTable>
 
 #include <QAbstractTextDocumentLayout>
 #include <QEvent>
@@ -507,6 +508,32 @@ void KatsujiEditorWidget::keyPressEvent(QKeyEvent* event) {
     } else {
         if (!ctrl && !alt && event->key() == Qt::Key_Space) {
             if (tryAutoformatChecklistOnSpace()) {
+                event->accept();
+                return;
+            }
+        }
+    }
+
+    // Qt 6.4's QTextEdit inserts a tab character inside table cells; move between cells instead
+    // (Tab in the last cell adds a row, as in Google Docs and Word).
+    if (!ctrl && !alt && (event->key() == Qt::Key_Tab || event->key() == Qt::Key_Backtab)) {
+        QTextCursor cur = textCursor();
+        if (QTextTable* table = cur.currentTable()) {
+            const QTextTableCell cell = table->cellAt(cur);
+            if (cell.isValid()) {
+                const bool back = shift || event->key() == Qt::Key_Backtab;
+                int idx = cell.row() * table->columns() + cell.column() + (back ? -1 : 1);
+                const int count = table->rows() * table->columns();
+                if (idx >= count) {
+                    table->appendRows(1);
+                    idx = count;
+                }
+                if (idx >= 0) {
+                    const QTextTableCell target = table->cellAt(idx / table->columns(), idx % table->columns());
+                    QTextCursor tc = target.firstCursorPosition();
+                    tc.setPosition(target.lastPosition(), QTextCursor::KeepAnchor);
+                    setTextCursor(tc);
+                }
                 event->accept();
                 return;
             }

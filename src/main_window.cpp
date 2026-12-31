@@ -355,6 +355,7 @@ void MainWindow::buildToolbars() {
         docView_->editor()->toggleChecklist();
         docView_->editor()->setFocus();
     });
+
 }
 
 void MainWindow::applyTheme(ThemeId id) {
@@ -567,6 +568,9 @@ void MainWindow::actionInsertTable() {
     if (dlg.exec() == QDialog::Accepted) {
         QTextCursor c = docView_->editor()->textCursor();
         table_ops::insertTable(c, dlg.resultSpec());
+        // insertTable leaves c in the first cell; sync it so typing and Tab act inside the table.
+        docView_->editor()->setTextCursor(c);
+        docView_->editor()->setFocus();
     }
 }
 

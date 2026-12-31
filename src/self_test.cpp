@@ -1,4 +1,7 @@
 #include "self_test.h"
+#include <QMimeData>
+#include <memory>
+#include <zlib.h>
 #include "checklist.h"
 #include "semantic_html.h"
 #include "autosave.h"
@@ -22,6 +25,9 @@
 #include <QTextBlockFormat>
 #include <QTextFrame>
 #include <QTextFrameFormat>
+#include <QTimer>
+#include <QDialog>
+#include <QTextFragment>
 #include <QDir>
 #include <QIcon>
 #include <QKeyEvent>
@@ -637,6 +643,168 @@ int runSelfTest() {
                   "Paste from Markdown checklist converts to canonical nested checklist", passed, failed);
         }
 
+
+        // --- Full product review regressions (2026-12-31) ---
+        {
+            // Property ids must be distinct: styles vs checklist, page break vs table header.
+            QTextDocument d;
+            QTextCursor c(&d);
+            StyleManager st;
+            c.insertText(QStringLiteral("Chapter"));
+            bool allHeadingsClean = true;
+            for (StyleId id : {StyleId::Title, StyleId::Heading1, StyleId::Heading2, StyleId::Heading3,
+                               StyleId::Blockquote, StyleId::Code}) {
+                st.applyStyle(c, id);
+                const QTextBlock b = d.begin();
+                if (isChecklistBlock(b) || st.styleFromBlock(b) != id) allHeadingsClean = false;
+            }
+            check(allHeadingsClean,
+                  "Applying Title/Heading/Blockquote/Code styles never turns the paragraph into a checklist", passed, failed);
+            st.applyStyle(c, StyleId::Heading2);
+            const QString h = toSemanticHtml(&d);
+            check(h.contains(QStringLiteral("<h2")) && !h.contains(QStringLiteral("checklist")),
+                  "Heading 2 serializes as <h2>, not as a checklist", passed, failed);
+        }
+        {
+            QTextDocument d;
+            loadSemanticHtml(&d, QStringLiteral("<table><tr><th>Head</th><th>Two</th></tr><tr><td>a</td><td>b</td></tr></table><div class=\"page-break\"></div><p>After</p>"));
+            const QString out = toSemanticHtml(&d);
+            check(out.contains(QStringLiteral("<th")) && out.contains(QStringLiteral("page-break")) &&
+                      out.contains(QStringLiteral("Head")) && out.contains(QStringLiteral("After")),
+                  "Table header cells and page breaks keep separate properties through HTML round-trip", passed, failed);
+        }
+        {
+            // Insert Table through the real menu action, accept the dialog, then Tab must move cells.
+            MainWindow mw(tmpDir.path());
+            mw.show();
+            QApplication::processEvents();
+            PageTextEdit* ed = mw.documentView()->editor();
+            QAction* ins = nullptr;
+            for (QAction* a : mw.findChildren<QAction*>()) {
+                QString t = a->text(); t.remove(QLatin1Char('&'));
+                if (t.startsWith(QStringLiteral("Insert Table"))) ins = a;
+            }
+            QTimer::singleShot(100, []() {
+                if (auto* dlg = qobject_cast<QDialog*>(QApplication::activeModalWidget())) dlg->accept();
+            });
+            if (ins) ins->trigger();
+            QApplication::processEvents();
+            const bool inCell = ed->textCursor().currentTable() != nullptr;
+            const int col0 = inCell ? ed->textCursor().currentTable()->cellAt(ed->textCursor()).column() : -1;
+            QKeyEvent tabEv(QEvent::KeyPress, Qt::Key_Tab, Qt::NoModifier, QStringLiteral("\t"));
+            
+            QApplication::sendEvent(ed, &tabEv);
+            QTextTable* t = ed->textCursor().currentTable();
+            const int col1 = t ? t->cellAt(ed->textCursor()).column() : -1;
+            check(ins && inCell && col0 == 0 && col1 == 1 && !ed->toPlainText().contains(QLatin1Char('\t')),
+                  "Insert Table places the cursor in cell (0,0) and Tab moves to the next cell", passed, failed);
+        }
+        {
+            QTextDocument d;
+            loadSemanticHtml(&d, QStringLiteral("<ul class=\"checklist\"><li class=\"task\"><input type=\"checkbox\" contenteditable=\"false\"><span>Box one</span></li><li class=\"task done\"><input type=\"checkbox\" contenteditable=\"false\" checked=\"\"><span>Box two</span></li></ul><p>Body</p>"));
+            const QString pdf = tmpDir.filePath(QStringLiteral("checklist.pdf"));
+            PageLayoutConfig lay;
+            QString e;
+            const bool ok = exportPdf(pdf, &d, lay, &e);
+            QFile f(pdf);
+            QByteArray raw;
+            if (f.open(QIODevice::ReadOnly)) raw = f.readAll();
+            // Checklist boxes are vector curves drawn left of the text, inside the left page
+            // margin. They only show if the page clip starts at the physical page edge (x = 0)
+            // instead of the text area (x = 150 in PDF units for 0.5 in margins).
+            int curves = 0;
+            double clipLeft = 1e9;
+            int pos = 0;
+            while ((pos = raw.indexOf("stream", pos)) >= 0) {
+                int b = pos + 6;
+                if (raw.mid(b, 2) == "\r\n") b += 2; else if (raw.at(b) == '\n') b += 1;
+                const int end = raw.indexOf("endstream", b);
+                if (end < 0) break;
+                QByteArray dec;
+                {
+                    const QByteArray src = raw.mid(b, end - b);
+                    z_stream zs{};
+                    if (inflateInit(&zs) == Z_OK) {
+                        zs.next_in = reinterpret_cast<Bytef*>(const_cast<char*>(src.constData()));
+                        zs.avail_in = static_cast<uInt>(src.size());
+                        QByteArray buf(65536, char(0));
+                        int rc = Z_OK;
+                        do {
+                            zs.next_out = reinterpret_cast<Bytef*>(buf.data());
+                            zs.avail_out = static_cast<uInt>(buf.size());
+                            rc = inflate(&zs, Z_NO_FLUSH);
+                            dec.append(buf.constData(), buf.size() - static_cast<int>(zs.avail_out));
+                        } while (rc == Z_OK);
+                        inflateEnd(&zs);
+                    }
+                }
+                const QList<QByteArray> lines = dec.split('\n');
+                for (int li = 0; li < lines.size(); ++li) {
+                    const QByteArray line = lines[li].trimmed();
+                    if (line.endsWith(" c")) ++curves;
+                    // Clip rectangle: "x y m / x y l / x y l / x y l / h / W* n"; take its left edge.
+                    if ((line == "W* n" || line == "W n") && li >= 5 && clipLeft > 1e8) {
+                        for (int k = li - 5; k < li; ++k) {
+                            const QList<QByteArray> n = lines[k].trimmed().split(' ');
+                            if (n.size() == 3) clipLeft = qMin(clipLeft, n[0].toDouble());
+                        }
+                    }
+                }
+                pos = end + 9;
+            }
+            check(ok && curves >= 8 && clipLeft < 1.0,
+                  "PDF export draws checklist boxes and clips from the physical page edge", passed, failed);
+        }
+        {
+            QTextDocument d;
+            QTextCursor c(&d);
+            c.insertText(QStringLiteral("plain "));
+            QTextCharFormat bf; bf.setFontWeight(QFont::Bold); c.insertText(QStringLiteral("bold"), bf);
+            QTextCharFormat it; it.setFontItalic(true); c.insertText(QStringLiteral(" ital"), it);
+            QTextCharFormat un; un.setFontUnderline(true); c.insertText(QStringLiteral(" under"), un);
+            const QString odt = tmpDir.filePath(QStringLiteral("fmt.odt"));
+            PageLayoutConfig lay; StyleManager st; QString e;
+            QTextDocument back;
+            const bool ok = saveDocument(odt, &d, lay, st, &e) && loadDocument(odt, &back, st, &e);
+            bool bold = false, ital = false, under = false;
+            for (QTextBlock b = back.begin(); b.isValid(); b = b.next()) {
+                for (auto it2 = b.begin(); !it2.atEnd(); ++it2) {
+                    const QTextFragment fr = it2.fragment();
+                    if (!fr.isValid()) continue;
+                    const QTextCharFormat f = fr.charFormat();
+                    if (fr.text().contains(QStringLiteral("bold")) && f.fontWeight() >= QFont::Bold) bold = true;
+                    if (fr.text().contains(QStringLiteral("ital")) && f.fontItalic()) ital = true;
+                    if (fr.text().contains(QStringLiteral("under")) && f.fontUnderline()) under = true;
+                }
+            }
+            check(ok && bold && ital && under,
+                  "ODT save and load preserves bold, italic and underline", passed, failed);
+        }
+
+        {
+            // Selecting list items and releasing the mouse builds clipboard HTML; copying a list
+            // block format across documents used to crash.
+            KatsujiEditorWidget sw;
+            sw.setSemanticHtml(QStringLiteral("<ol><li>Milk</li><li>Eggs</li></ol><ul class=\"checklist\"><li class=\"task done\"><input type=\"checkbox\" contenteditable=\"false\" checked=\"\"><span>Done task</span></li></ul>"));
+            QTextCursor sc(sw.document());
+            sc.setPosition(0);
+            sc.movePosition(QTextCursor::End, QTextCursor::KeepAnchor);
+            sw.setTextCursor(sc);
+            const QString sel = selectionToSemanticHtml(sw.textCursor());
+            check(sel.contains(QStringLiteral("<ol>")) && sel.contains(QStringLiteral("Milk")) &&
+                      sel.contains(QStringLiteral("Eggs")) && sel.contains(QStringLiteral("checklist")) &&
+                      sel.contains(QStringLiteral("Done task")),
+                  "Copying a selection of numbered-list and checklist items keeps both and does not crash", passed, failed);
+        }
+
+        {
+            QTextDocument md;
+            loadSemanticHtml(&md, QStringLiteral("<html><body><main><h2>Head two</h2><ul><li>one</li></ul><p>para</p></main></body></html>"));
+            const QString mo = toSemanticHtml(&md);
+            check(mo.contains(QStringLiteral("<h2>Head two</h2>")) && mo.contains(QStringLiteral("<li>one</li>")) &&
+                      mo.contains(QStringLiteral("<p>para</p>")),
+                  "Content wrapped in <main> keeps headings, lists and paragraphs", passed, failed);
+        }
 
         {
             QTextDocument nb;

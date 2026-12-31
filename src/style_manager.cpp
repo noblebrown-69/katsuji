@@ -17,7 +17,7 @@ QString pickInstalledFamily(const QStringList& preferred, const QString& fallbac
     return fallback;
 }
 
-constexpr int kStyleIdProperty = QTextFormat::UserProperty + 101;
+constexpr int kStyleIdProperty = QTextFormat::UserProperty + 201; // distinct from checklist.h 101..105 and semantic_html.h 106..110
 
 } // namespace
 
