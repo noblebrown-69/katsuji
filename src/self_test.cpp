@@ -593,6 +593,50 @@ int runSelfTest() {
         }
     }
 
+
+        // Round-2 review fixes: h4-h6, title, th, linked img, and paste (browser / Keep / Markdown)
+        {
+            QTextDocument d;
+            const QString rich = QStringLiteral(
+                "<html><head><title>Doc Title</title></head><body>"
+                "<h4>H4</h4><h5>H5</h5><h6>H6</h6>"
+                "<table><tr><th>ColA</th><td>ValB</td></tr></table>"
+                "<p><a href=\"https://example.com\"><img src=\"pic.png\" width=\"64\"></a></p>"
+                "</body></html>");
+            loadSemanticHtml(&d, rich);
+            const QString rt = toSemanticHtml(&d);
+            check(d.metaInformation(QTextDocument::DocumentTitle) == QStringLiteral("Doc Title") &&
+                      rt.contains(QStringLiteral("<h4>H4</h4>")) &&
+                      rt.contains(QStringLiteral("<h5>H5</h5>")) &&
+                      rt.contains(QStringLiteral("<h6>H6</h6>")) &&
+                      rt.contains(QStringLiteral("<th>")) &&
+                      rt.contains(QStringLiteral("<a href=\"https://example.com\"><img src=\"pic.png\" width=\"64\"></a>")),
+                  "Round-2 fixes preserve h4-h6, <title> metadata, <th>, and linked <img>", passed, failed);
+
+            // Paste tests: Google Keep/foreign HTML + Markdown plain text
+            KatsujiEditorWidget pasteEd;
+            pasteEd.setSemanticHtml(QStringLiteral("<p></p>"));
+            pasteEd.insertNormalizedHtml(QStringLiteral(
+                "<div><ul><li><input type=\"checkbox\" checked>Keep done item</li>"
+                "<li><input type=\"checkbox\">Keep open item</li></ul></div>"));
+            const QString keepOut = pasteEd.semanticHtml();
+            check(keepOut.contains(QStringLiteral("Keep done item")) &&
+                      keepOut.contains(QStringLiteral("checked=\"\"")) &&
+                      keepOut.contains(QStringLiteral("Keep open item")),
+                  "Paste from browser/Keep normalizes foreign checkboxes to canonical checklist", passed, failed);
+
+            KatsujiEditorWidget mdPaste;
+            mdPaste.setSemanticHtml(QStringLiteral("<p></p>"));
+            const QString mdHtml = plainTextChecklistToHtml(QStringLiteral("- [ ] Alpha\n- [x] Beta\n  - [ ] Nested"));
+            mdPaste.insertNormalizedHtml(mdHtml);
+            const QString mdOut = mdPaste.semanticHtml();
+            check(mdOut.contains(QStringLiteral("<ul class=\"checklist\">")) &&
+                      mdOut.contains(QStringLiteral("Alpha")) &&
+                      mdOut.contains(QStringLiteral("Beta")) &&
+                      mdOut.contains(QStringLiteral("Nested")),
+                  "Paste from Markdown checklist converts to canonical nested checklist", passed, failed);
+        }
+
     std::printf("=== Result: %d passed, %d failed (odt=%lld B, docx=%lld B, md=%lld B, pdf=%lld B) ===\n",
                 passed, failed,
                 static_cast<long long>(QFileInfo(odtPath).size()),

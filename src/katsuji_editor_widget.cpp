@@ -235,8 +235,14 @@ int KatsujiEditorWidget::hitTestCheckboxBlock(const QPoint& viewportPos) const {
     const QPointF offset = viewportContentOffset();
     const QPointF pt(viewportPos);
 
-    for (QTextBlock b = doc->begin(); b.isValid(); b = b.next()) {
-        if (!b.isVisible() || !isChecklistBlock(b)) continue;
+    QTextBlock startB = cursorForPosition(QPoint(0, qMax(0, viewportPos.y() - 32))).block();
+    if (startB.previous().isValid()) startB = startB.previous();
+    if (!startB.isValid()) startB = doc->begin();
+    for (QTextBlock b = startB; b.isValid(); b = b.next()) {
+        if (!b.isVisible()) continue;
+        const QRectF br = layout->blockBoundingRect(b).translated(offset);
+        if (br.top() > pt.y() + 8.0) break;
+        if (!isChecklistBlock(b)) continue;
         const QRectF box = checkboxRectForBlock(b, layout, offset).adjusted(-4.0, -4.0, 4.0, 4.0);
         if (box.contains(pt)) return b.blockNumber();
     }
@@ -278,10 +284,14 @@ void KatsujiEditorWidget::paintEvent(QPaintEvent* event) {
         QColor hrCol = checklistTextColor_;
         hrCol.setAlpha(70);
         painter.setPen(QPen(hrCol, 1.0));
-        for (QTextBlock b = document()->begin(); b.isValid(); b = b.next()) {
-            if (!b.blockFormat().property(PropHr).toBool()) continue;
+        QTextBlock startB = cursorForPosition(QPoint(0, event->rect().top())).block();
+        if (startB.previous().isValid()) startB = startB.previous();
+        if (!startB.isValid()) startB = document()->begin();
+        for (QTextBlock b = startB; b.isValid(); b = b.next()) {
             const QRectF br = layout->blockBoundingRect(b).translated(offset);
-            if (br.bottom() < event->rect().top() || br.top() > event->rect().bottom()) continue;
+            if (br.top() > event->rect().bottom()) break;
+            if (!b.blockFormat().property(PropHr).toBool()) continue;
+            if (br.bottom() < event->rect().top()) continue;
             const double y = br.center().y();
             painter.drawLine(QPointF(br.left(), y), QPointF(br.right(), y));
         }
@@ -438,7 +448,7 @@ bool KatsujiEditorWidget::tryAutoformatChecklistOnSpace() {
     QTextCursor cur = textCursor();
     if (cur.hasSelection()) return false;
     const QTextBlock b = cur.block();
-    if (!b.isValid() || isChecklistBlock(b) || b.textList()) return false;
+    if (!b.isValid() || cur.positionInBlock() > 12 || isChecklistBlock(b) || b.textList()) return false;
 
     const QString before = b.text().left(cur.positionInBlock());
     static const QRegularExpression re(QStringLiteral("^\\s*(?:[-*\\x{2022}]\\s*)?\\[([ xX]?)\\]$"));

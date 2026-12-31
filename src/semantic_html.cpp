@@ -507,6 +507,7 @@ void collectInlineRuns(const NodePtr& node, InlineState st, QVector<InlineRun>& 
     if (tag == QLatin1String("img")) {
         InlineRun r;
         r.isImage = true;
+        r.state = st;
         r.imgSrc = node->attr(QStringLiteral("src"));
         r.imgWidth = node->attr(QStringLiteral("width")).toDouble();
         runs.push_back(r);
@@ -581,8 +582,25 @@ QVector<InlineRun> stripLeadingChars(const QVector<InlineRun>& runs, int count) 
 }
 
 void stripTrailingLineBreak(QVector<InlineRun>& runs) {
-    while (!runs.isEmpty() && !runs.back().isImage && runs.back().text == QString(QChar(0x2028))) {
-        runs.pop_back();
+    while (!runs.isEmpty()) {
+        auto& last = runs.back();
+        if (last.isImage) break;
+        // Strip trailing whitespace only if a U+2028 precedes it, or strip trailing U+2028 directly
+        int end = last.text.size();
+        int k = end;
+        while (k > 0 && last.text[k - 1].isSpace() && last.text[k - 1] != QChar(0x2028)) --k;
+        if (k > 0 && last.text[k - 1] == QChar(0x2028)) {
+            last.text.truncate(k - 1);
+            if (last.text.isEmpty()) runs.pop_back();
+            continue;
+        }
+        // If this whole run is whitespace and the previous run ends with U+2028, drop the whitespace run too
+        if (k == 0 && runs.size() >= 2 && !runs[runs.size() - 2].isImage &&
+            runs[runs.size() - 2].text.endsWith(QChar(0x2028))) {
+            runs.pop_back();
+            continue;
+        }
+        break;
     }
 }
 
@@ -950,7 +968,7 @@ void extractBlocks(const NodePtr& container, QVector<SemBlock>& out, bool isRoot
             tag == QLatin1String("h4") || tag == QLatin1String("h5") || tag == QLatin1String("h6")) {
             SemBlock b;
             b.kind = SemBlock::Heading;
-            b.level = qBound(1, tag[1].digitValue(), 3);
+            b.level = qBound(1, tag[1].digitValue(), 6);
             b.align = parseTextAlign(c->attr(QStringLiteral("style")));
             collectInlineRuns(c, InlineState{}, b.runs);
             stripTrailingLineBreak(b.runs);
@@ -1013,6 +1031,15 @@ QTextCharFormat charFormatForRun(const InlineState& st, const SemanticHtmlLoadOp
         cf.setFontWeight(QFont::Bold);
     } else if (headingLevel == 3) {
         pt = pt * 1.15;
+        cf.setFontWeight(QFont::Bold);
+    } else if (headingLevel == 4) {
+        pt = pt * 1.08;
+        cf.setFontWeight(QFont::Bold);
+    } else if (headingLevel == 5) {
+        pt = pt * 1.02;
+        cf.setFontWeight(QFont::Bold);
+    } else if (headingLevel >= 6) {
+        pt = pt * 0.96;
         cf.setFontWeight(QFont::Bold);
     }
     cf.setFontPointSize(pt);
@@ -1081,6 +1108,9 @@ void writeBlocksIntoCursor(QTextCursor& cursor,
                     QTextCursor cc = tc.firstCursorPosition();
                     writeBlocksIntoCursor(cc, cell.blocks, opts, true);
                     if (cell.header) {
+                        QTextTableCellFormat tcf = tc.format().toTableCellFormat();
+                        tcf.setProperty(PropTableHeader, true);
+                        tc.setFormat(tcf);
                         QTextCursor hc = tc.firstCursorPosition();
                         hc.setPosition(tc.lastPosition(), QTextCursor::KeepAnchor);
                         QTextCharFormat hcf;
@@ -1181,6 +1211,10 @@ void writeBlocksIntoCursor(QTextCursor& cursor,
                 QTextImageFormat imf;
                 imf.setName(run.imgSrc);
                 if (run.imgWidth > 0.0) imf.setWidth(run.imgWidth);
+                if (!run.state.href.isEmpty()) {
+                    imf.setAnchor(true);
+                    imf.setAnchorHref(run.state.href);
+                }
                 cursor.insertImage(imf);
             } else if (!run.text.isEmpty()) {
                 cursor.insertText(run.text, charFormatForRun(run.state, opts, hLevel, doneCl));
@@ -1202,11 +1236,15 @@ QString serializeInlineRuns(const QTextBlock& block, bool isHeading, bool isDone
 
         if (cf.isImageFormat()) {
             const QTextImageFormat imf = cf.toImageFormat();
-            out += QStringLiteral("<img src=\"") + attrEscape(imf.name()) + QLatin1Char('"');
+            QString imgTag = QStringLiteral("<img src=\"") + attrEscape(imf.name()) + QLatin1Char('"');
             if (imf.width() > 0.0) {
-                out += QStringLiteral(" width=\"") + QString::number(static_cast<int>(imf.width())) + QLatin1Char('"');
+                imgTag += QStringLiteral(" width=\"") + QString::number(static_cast<int>(imf.width())) + QLatin1Char('"');
             }
-            out += QLatin1Char('>');
+            imgTag += QLatin1Char('>');
+            if (imf.isAnchor() && !imf.anchorHref().isEmpty()) {
+                imgTag = QStringLiteral("<a href=\"") + attrEscape(imf.anchorHref()) + QStringLiteral("\">") + imgTag + QStringLiteral("</a>");
+            }
+            out += imgTag;
             continue;
         }
 
@@ -1239,6 +1277,14 @@ QString serializeInlineRuns(const QTextBlock& block, bool isHeading, bool isDone
         }
         out += escaped;
     }
+    while (out.endsWith(QStringLiteral("<br>"))) {
+        out.chop(4);
+    }
+    out.replace(QStringLiteral("</strong><strong>"), QString());
+    out.replace(QStringLiteral("</em><em>"), QString());
+    out.replace(QStringLiteral("</u><u>"), QString());
+    out.replace(QStringLiteral("</s><s>"), QString());
+    out.replace(QStringLiteral("</code><code>"), QString());
     return out;
 }
 
@@ -1251,7 +1297,8 @@ QString serializeTable(const QTextTable* tbl) {
         for (int c = 0; c < tbl->columns(); ++c) {
             const QTextTableCell cell = tbl->cellAt(r, c);
             if (cell.row() != r || cell.column() != c) continue;
-            out += QStringLiteral("<td");
+            const bool isHdr = cell.format().property(PropTableHeader).toBool();
+            out += isHdr ? QStringLiteral("<th") : QStringLiteral("<td");
             if (cell.columnSpan() > 1) out += QStringLiteral(" colspan=\"") + QString::number(cell.columnSpan()) + QLatin1Char('"');
             if (cell.rowSpan() > 1) out += QStringLiteral(" rowspan=\"") + QString::number(cell.rowSpan()) + QLatin1Char('"');
             out += QLatin1Char('>');
@@ -1263,20 +1310,22 @@ QString serializeTable(const QTextTable* tbl) {
                 if (!b.isValid()) continue;
                 ++blockCount;
             }
+            bool handledSingle = false;
             if (blockCount == 1) {
                 const QTextBlock b = cell.begin().currentBlock();
                 if (b.isValid() && !isChecklistBlock(b) && !b.textList()) {
                     cellHtml = serializeInlineRuns(b, false, false);
+                    handledSingle = true;
                 }
             }
-            if (cellHtml.isEmpty() && blockCount > 0) {
+            if (!handledSingle && blockCount > 0) {
                 for (auto it = cell.begin(); !it.atEnd(); ++it) {
                     const QTextBlock b = it.currentBlock();
                     if (!b.isValid()) continue;
                     cellHtml += QStringLiteral("<p>") + serializeInlineRuns(b, false, false) + QStringLiteral("</p>");
                 }
             }
-            out += cellHtml + QStringLiteral("</td>");
+            out += cellHtml + (isHdr ? QStringLiteral("</th>") : QStringLiteral("</td>"));
         }
         out += QStringLiteral("</tr>");
     }
@@ -1414,7 +1463,7 @@ QString serializeFrame(const QTextFrame* frame) {
         }
 
         const int hLevel = bf.headingLevel();
-        if (hLevel >= 1 && hLevel <= 3) {
+        if (hLevel >= 1 && hLevel <= 6) {
             const QString inner = serializeInlineRuns(b, true, false);
             out += QStringLiteral("<h%1>").arg(hLevel) + inner + QStringLiteral("</h%1>").arg(hLevel);
             continue;
@@ -1446,6 +1495,12 @@ void loadSemanticHtml(QTextDocument* doc,
     const bool prevUndo = doc->isUndoRedoEnabled();
     doc->setUndoRedoEnabled(false);
     doc->clear();
+    static const QRegularExpression titleRe(QStringLiteral("<title[^>]*>([\\s\\S]*?)</title>"),
+                                            QRegularExpression::CaseInsensitiveOption);
+    const auto tm = titleRe.match(html);
+    if (tm.hasMatch()) {
+        doc->setMetaInformation(QTextDocument::DocumentTitle, decodeHtmlEntities(tm.captured(1)).trimmed());
+    }
 
     if (!blocks.isEmpty()) {
         QTextCursor c(doc);
@@ -1486,6 +1541,10 @@ void insertSemanticHtml(QTextCursor& cursor,
                 QTextImageFormat imf;
                 imf.setName(run.imgSrc);
                 if (run.imgWidth > 0.0) imf.setWidth(run.imgWidth);
+                if (!run.state.href.isEmpty()) {
+                    imf.setAnchor(true);
+                    imf.setAnchorHref(run.state.href);
+                }
                 cursor.insertImage(imf);
             } else if (!run.text.isEmpty()) {
                 cursor.insertText(run.text, charFormatForRun(run.state, opts, 0, false));
