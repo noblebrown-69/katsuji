@@ -152,6 +152,30 @@ QString themeStyleSheet(const ThemePalette& p) {
             color: %4;
             border-top: 1px solid %6;
         }
+        QStatusBar QLabel {
+            color: %4;
+            background: transparent;
+        }
+        QScrollBar:vertical, QScrollBar:horizontal {
+            background: %1;
+            border: none;
+        }
+        QScrollBar::handle:vertical, QScrollBar::handle:horizontal {
+            background: %6;
+            border-radius: 4px;
+            min-height: 24px;
+            min-width: 24px;
+        }
+        QScrollBar::handle:hover {
+            background: %4;
+        }
+        QScrollBar::add-line, QScrollBar::sub-line {
+            width: 0px;
+            height: 0px;
+        }
+        QScrollBar::add-page, QScrollBar::sub-page {
+            background: none;
+        }
     )").arg(p.chromeBg.name(),
             p.chromeAltBg.name(),
             p.chromeText.name(),
