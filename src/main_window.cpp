@@ -379,9 +379,22 @@ void MainWindow::buildToolbars() {
     numberMenu->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+7")));
     connect(numberMenu, &QAction::triggered, numberAct, &QAction::trigger);
     formatMenu->addSeparator();
-    QAction* checkMenu = formatMenu->addAction(QStringLiteral("Checklist"));
-    checkMenu->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+C")));
-    connect(checkMenu, &QAction::triggered, checklistAct, &QAction::trigger);
+    // Reuse Insert > Checklist's action: two actions with the same shortcut make it ambiguous.
+    bool sharedChecklist = false;
+    for (QAction* top : menuBar()->actions()) {
+        if (!top->menu() || top->menu() == formatMenu) continue;
+        for (QAction* a : top->menu()->actions()) {
+            if (a->shortcut() == QKeySequence(QStringLiteral("Ctrl+Shift+C"))) {
+                formatMenu->addAction(a);
+                sharedChecklist = true;
+                break;
+            }
+        }
+    }
+    if (!sharedChecklist) {
+        QAction* checkMenu = formatMenu->addAction(QStringLiteral("Checklist"));
+        connect(checkMenu, &QAction::triggered, checklistAct, &QAction::trigger);
+    }
 }
 
 void MainWindow::applyTheme(ThemeId id) {

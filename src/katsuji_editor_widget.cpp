@@ -593,7 +593,10 @@ void KatsujiEditorWidget::toggleList(bool ordered) {
     QTextCursor cur = textCursor();
     cur.beginEditBlock();
     const int first = document()->findBlock(cur.selectionStart()).blockNumber();
-    const int last = document()->findBlock(cur.selectionEnd()).blockNumber();
+    // A selection ending at the start of the next block does not include that block.
+    const int endPos = (cur.hasSelection() && document()->findBlock(cur.selectionEnd()).position() == cur.selectionEnd())
+                           ? cur.selectionEnd() - 1 : cur.selectionEnd();
+    const int last = document()->findBlock(endPos).blockNumber();
     const QTextListFormat::Style want = ordered ? QTextListFormat::ListDecimal : QTextListFormat::ListDisc;
 
     bool allSame = true;

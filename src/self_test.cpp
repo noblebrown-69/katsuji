@@ -19,6 +19,10 @@
 
 #include <QAbstractTextDocumentLayout>
 #include <QAction>
+#include <QMenu>
+#include <QMenuBar>
+#include <QTemporaryDir>
+#include <QWindow>
 #include <QApplication>
 #include <QImage>
 #include <QTextBlock>
@@ -801,6 +805,60 @@ int runSelfTest() {
                       !plain.contains(QStringLiteral("<li>")) && plain.contains(QStringLiteral("Milk")) &&
                       undone == numbers,
                   "Bulleted/Numbered list toggles serialize as <ul>/<ol>, toggle off, and undo restores", passed, failed);
+        }
+
+        {
+            KatsujiEditorWidget bw;
+            bw.setSemanticHtml(QStringLiteral("<p>Milk</p><p>Eggs</p>"));
+            QTextCursor bc = bw.textCursor();
+            bc.setPosition(bw.document()->findBlockByNumber(0).position());
+            bc.setPosition(bw.document()->findBlockByNumber(1).position(), QTextCursor::KeepAnchor);
+            bw.setTextCursor(bc);
+            bw.toggleList(false);
+            const QTextBlock b0 = bw.document()->findBlockByNumber(0);
+            const QTextBlock b1 = bw.document()->findBlockByNumber(1);
+            const bool onlyFirst = b0.textList() && !b1.textList();
+            bw.setTextCursor(bc);
+            bw.toggleList(false);
+            check(onlyFirst && !bw.document()->findBlockByNumber(0).textList() &&
+                      !bw.document()->findBlockByNumber(1).textList(),
+                  "List toggle excludes the next block when a selection ends at its start", passed, failed);
+        }
+
+        {
+            QTemporaryDir sdir;
+            MainWindow mw(sdir.path());
+            mw.show();
+            mw.activateWindow();
+            QApplication::processEvents();
+            PageTextEdit* ed = mw.documentView()->editor();
+            ed->setSemanticHtml(QStringLiteral("<p>Milk</p>"));
+            ed->setFocus();
+            QApplication::processEvents();
+            int owners = 0;
+            for (QAction* a : mw.findChildren<QAction*>()) {
+                if (a->shortcuts().contains(QKeySequence(QStringLiteral("Ctrl+Shift+C")))) ++owners;
+            }
+            int menus = 0;
+            for (QAction* top : mw.menuBar()->actions()) {
+                if (!top->menu()) continue;
+                for (QAction* a : top->menu()->actions()) {
+                    if (a->shortcut() == QKeySequence(QStringLiteral("Ctrl+Shift+C"))) ++menus;
+                }
+            }
+            bool activated = false;
+            if (QWindow* w = mw.windowHandle()) {
+                QKeyEvent press(QEvent::KeyPress, Qt::Key_C, Qt::ControlModifier | Qt::ShiftModifier);
+                QCoreApplication::sendEvent(w, &press);
+                QKeyEvent release(QEvent::KeyRelease, Qt::Key_C, Qt::ControlModifier | Qt::ShiftModifier);
+                QCoreApplication::sendEvent(w, &release);
+                QApplication::processEvents();
+                activated = isChecklistBlock(ed->document()->begin());
+            }
+            check(owners == 1 && menus == 2 && activated,
+                  "Ctrl+Shift+C is one shared action in two menus and activates the checklist", passed, failed);
+            ed->document()->setModified(false);
+            mw.close();
         }
 
         {
